@@ -287,6 +287,9 @@ internal fun PlaybackScreen(
     onSubtitleStyle: (SubtitleStyle) -> Unit,
     onLoadSidecarCues: ((List<SubtitleCue>) -> Unit) -> Unit,
     onApplySyncByLine: (Long, Long) -> Unit,
+    speechSyncState: SpeechSyncUiState = SpeechSyncUiState.Idle,
+    onMatchToSpeech: () -> Unit = {},
+    onUndoSpeechSync: () -> Unit = {},
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onSubtitleLiftChanged: (Float) -> Unit = {},
     startupPhase: PlaybackStartupPhase = PlaybackStartupPhase.READY,
@@ -1170,6 +1173,9 @@ internal fun PlaybackScreen(
                         onApplySyncByLine(capturedPosition, cueStart)
                         closeEditor()
                     },
+                    speechSyncState = speechSyncState,
+                    onMatchToSpeech = onMatchToSpeech,
+                    onUndoSpeechSync = onUndoSpeechSync,
                     onClose = ::closeEditor,
                 )
             } else if (editor == PlayerEditor.STYLE) {
@@ -1203,6 +1209,9 @@ internal fun PlaybackScreen(
                     onClose = ::closePanel,
                     subtitleDelayMillis = subtitleDelayMillis,
                     onSubtitleDelay = onSubtitleDelay,
+                    speechSyncState = speechSyncState,
+                    onMatchToSpeech = onMatchToSpeech,
+                    onUndoSpeechSync = onUndoSpeechSync,
                     subtitleStyle = subtitleStyle,
                     onSubtitleStyle = onSubtitleStyle,
                     resizeMode = resizeMode,
@@ -1662,6 +1671,9 @@ private fun PlayerSettingsPanel(
     onClose: () -> Unit,
     subtitleDelayMillis: Long,
     onSubtitleDelay: (Long) -> Unit,
+    speechSyncState: SpeechSyncUiState = SpeechSyncUiState.Idle,
+    onMatchToSpeech: () -> Unit = {},
+    onUndoSpeechSync: () -> Unit = {},
     subtitleStyle: SubtitleStyle,
     onSubtitleStyle: (SubtitleStyle) -> Unit,
     resizeMode: Int,
@@ -1747,6 +1759,9 @@ private fun PlayerSettingsPanel(
                         subtitleStyle = subtitleStyle,
                         subtitleDelayMillis = subtitleDelayMillis,
                         onSubtitleDelay = onSubtitleDelay,
+                        speechSyncState = speechSyncState,
+                        onMatchToSpeech = onMatchToSpeech,
+                        onUndoSpeechSync = onUndoSpeechSync,
                         onSubtitleStyle = onSubtitleStyle,
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
@@ -1853,6 +1868,9 @@ private fun TvSubtitleRailPanel(
     onSubtitleDelay: (Long) -> Unit,
     onSubtitleStyle: (SubtitleStyle) -> Unit,
     modifier: Modifier = Modifier,
+    speechSyncState: SpeechSyncUiState = SpeechSyncUiState.Idle,
+    onMatchToSpeech: () -> Unit = {},
+    onUndoSpeechSync: () -> Unit = {},
 ) {
     val configuration = LocalConfiguration.current
     val displayLocale = configuration.locales[0]
@@ -2015,6 +2033,9 @@ private fun TvSubtitleRailPanel(
                 style = subtitleStyle,
                 subtitleDelayMillis = subtitleDelayMillis,
                 onSubtitleDelay = onSubtitleDelay,
+                speechSyncState = speechSyncState,
+                onMatchToSpeech = onMatchToSpeech,
+                onUndoSpeechSync = onUndoSpeechSync,
                 onStyleChange = onSubtitleStyle,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2111,6 +2132,9 @@ private fun TvSubtitleAppearancePane(
     onSubtitleDelay: (Long) -> Unit,
     onStyleChange: (SubtitleStyle) -> Unit,
     modifier: Modifier = Modifier,
+    speechSyncState: SpeechSyncUiState = SpeechSyncUiState.Idle,
+    onMatchToSpeech: () -> Unit = {},
+    onUndoSpeechSync: () -> Unit = {},
 ) {
     val fontLabel = when (style.fontFamily) {
         SubtitleFontFamily.SYSTEM -> stringResource(R.string.player_font_system)
@@ -2257,6 +2281,30 @@ private fun TvSubtitleAppearancePane(
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 18.dp),
             )
+        }
+        item("match-to-speech") {
+            PlayerChoiceRow(
+                title = stringResource(R.string.player_match_to_speech),
+                supportingText = speechSyncStatusText(speechSyncState),
+                selected = false,
+                enabled = speechSyncState !is SpeechSyncUiState.Matching,
+                actionRole = Role.Button,
+                onClick = onMatchToSpeech,
+            )
+        }
+        if (speechSyncState is SpeechSyncUiState.Applied) {
+            item("match-to-speech-undo") {
+                PlayerChoiceRow(
+                    title = stringResource(R.string.player_match_to_speech_undo),
+                    supportingText = stringResource(
+                        R.string.player_match_to_speech_undo_detail,
+                        formatSignedDelay(speechSyncState.previousDelayMillis),
+                    ),
+                    selected = false,
+                    actionRole = Role.Button,
+                    onClick = onUndoSpeechSync,
+                )
+            }
         }
         item("reset") {
             PlayerChoiceRow(
@@ -2740,6 +2788,9 @@ private fun PlayerTimingEditor(
     onSubtitleDelay: (Long) -> Unit,
     onLoadSidecarCues: ((List<SubtitleCue>) -> Unit) -> Unit,
     onApplySyncByLine: (Long, Long) -> Unit,
+    speechSyncState: SpeechSyncUiState = SpeechSyncUiState.Idle,
+    onMatchToSpeech: () -> Unit = {},
+    onUndoSpeechSync: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     var cues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
@@ -2760,6 +2811,33 @@ private fun PlayerTimingEditor(
             item("help") {
                 Text(stringResource(R.string.player_subtitle_delay_help), color = PlayerOnSurfaceMuted,
                     style = MaterialTheme.typography.bodyMedium)
+            }
+            item("match-to-speech") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PlayerTextButton(
+                            label = stringResource(R.string.player_match_to_speech),
+                            onClick = onMatchToSpeech,
+                            enabled = speechSyncState !is SpeechSyncUiState.Matching,
+                        )
+                        if (speechSyncState is SpeechSyncUiState.Matching) {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = PlayerPrimary)
+                        } else if (speechSyncState is SpeechSyncUiState.Applied) {
+                            PlayerTextButton(
+                                label = stringResource(R.string.player_match_to_speech_undo),
+                                onClick = onUndoSpeechSync,
+                            )
+                        }
+                    }
+                    Text(
+                        text = speechSyncStatusText(speechSyncState),
+                        color = PlayerOnSurfaceMuted,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             item("sync") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3206,13 +3284,38 @@ private fun PlayerErrorPanel(
 }
 
 @Composable
+private fun speechSyncStatusText(state: SpeechSyncUiState): String = when (state) {
+    SpeechSyncUiState.Idle -> stringResource(R.string.player_match_to_speech_detail)
+    SpeechSyncUiState.Matching -> stringResource(R.string.player_match_to_speech_matching)
+    is SpeechSyncUiState.Applied -> stringResource(
+        R.string.player_match_to_speech_applied,
+        formatSignedDelay(state.newDelayMillis - state.previousDelayMillis),
+    )
+    SpeechSyncUiState.AlreadyInSync -> stringResource(R.string.player_match_to_speech_already)
+    is SpeechSyncUiState.Failed -> stringResource(
+        when (state.reason) {
+            SpeechSyncFailure.MPV_ENGINE -> R.string.player_match_to_speech_mpv
+            SpeechSyncFailure.PASSTHROUGH -> R.string.player_match_to_speech_passthrough
+            SpeechSyncFailure.NO_SUBTITLE_SELECTED -> R.string.player_match_to_speech_no_subtitle
+            SpeechSyncFailure.EMBEDDED_SUBTITLE -> R.string.player_match_to_speech_embedded
+            SpeechSyncFailure.NEEDS_MORE_SPEECH -> R.string.player_match_to_speech_more_speech
+            SpeechSyncFailure.NOT_ENOUGH_DIALOGUE -> R.string.player_match_to_speech_no_dialogue
+            SpeechSyncFailure.NOT_ENOUGH_SUBTITLES,
+            SpeechSyncFailure.LOAD_FAILED -> R.string.player_match_to_speech_no_cues
+            SpeechSyncFailure.LOW_CONFIDENCE -> R.string.player_match_to_speech_low_confidence
+        },
+    )
+}
+
+@Composable
 internal fun PlayerTextButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     if (!LocalPlayerTelevision.current) {
-        TextButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp)) {
+        TextButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
         return
@@ -3225,13 +3328,17 @@ internal fun PlayerTextButton(
             .clip(RoundedCornerShape(4.dp))
             .background(if (focused) PlayerFocused else PlayerControlContainer)
             .border(if (focused) 3.dp else 0.dp, PlayerPrimary, RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (focused) PlayerFocusedContent else PlayerOnSurface,
+            color = when {
+                focused -> PlayerFocusedContent
+                enabled -> PlayerOnSurface
+                else -> PlayerOnSurfaceMuted
+            },
             fontFamily = PlayerFont,
             fontWeight = FontWeight.Medium,
             fontSize = 15.sp,

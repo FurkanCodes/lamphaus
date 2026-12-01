@@ -1,5 +1,6 @@
 package com.lamphaus.app.player
 
+import com.lamphaus.core.model.SpeechSyncUnmatchedReason
 import com.lamphaus.core.model.SubtitleCue
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -71,5 +72,13 @@ class PlayerUiPolicyTest {
         assertEquals(20_000L, remoteSeekStepMillis(3))
         assertEquals(30_000L, remoteSeekStepMillis(8))
         assertEquals(60_000L, remoteSeekStepMillis(40))
+    }
+
+    @Test
+    fun `maps speech sync unmatched reasons cleanly`() {
+        assertEquals(SpeechSyncFailure.NEEDS_MORE_SPEECH, mapSpeechSyncUnmatched(SpeechSyncUnmatchedReason.NEEDS_MORE_SPEECH))
+        assertEquals(SpeechSyncFailure.NOT_ENOUGH_DIALOGUE, mapSpeechSyncUnmatched(SpeechSyncUnmatchedReason.NOT_ENOUGH_DIALOGUE))
+        assertEquals(SpeechSyncFailure.NOT_ENOUGH_SUBTITLES, mapSpeechSyncUnmatched(SpeechSyncUnmatchedReason.NOT_ENOUGH_SUBTITLES))
+        assertEquals(SpeechSyncFailure.LOW_CONFIDENCE, mapSpeechSyncUnmatched(SpeechSyncUnmatchedReason.LOW_CONFIDENCE))
     }
 }

@@ -15,6 +15,9 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.lamphaus.core.model.AudioOutputMode
 import com.lamphaus.core.player.audio.DelayAudioProcessor
 import com.lamphaus.core.player.audio.NightListeningAudioProcessor
+import com.lamphaus.core.player.audio.SpeechActivityTracker
+import com.lamphaus.core.player.audio.SpeechAudioSnapshot
+import com.lamphaus.core.player.audio.SpeechTapAudioSink
 import com.lamphaus.core.player.audio.SpeedAwareAudioSink
 import com.lamphaus.core.player.network.HeapChunkMemory
 import com.lamphaus.core.player.network.NativeChunkMemory
@@ -72,6 +75,12 @@ object Media3EngineFactory {
      * instance gives live per-route delay without touching playback.
      */
     val audioDelayProcessor = DelayAudioProcessor()
+
+    /**
+     * Passive speech-band energy tap for on-device "Match to speech" subtitle
+     * auto-sync (PLY-SUB-02). Reset per playback item and cleared on rebuilds.
+     */
+    val speechActivityTracker = SpeechActivityTracker()
 
     fun createPlayer(context: Context, config: DevicePlaybackConfig = deviceConfig): ExoPlayer {
         val httpDataSource = PlaybackNetworking.httpDataSourceFactory()
@@ -164,11 +173,14 @@ object Media3EngineFactory {
                 // AudioTrack playback params stay at Media3's default (off): on,
                 // every AudioTrack buffer is sized for 8x speed. Speed changes
                 // go through Sonic on decoded PCM instead (SpeedAwareAudioSink).
-                return SpeedAwareAudioSink(
-                    builder
-                        .setAudioProcessors(audioProcessors(config))
-                        .setEnableFloatOutput(enableFloatOutput)
-                        .build(),
+                return SpeechTapAudioSink(
+                    SpeedAwareAudioSink(
+                        builder
+                            .setAudioProcessors(audioProcessors(config))
+                            .setEnableFloatOutput(enableFloatOutput)
+                            .build(),
+                    ),
+                    speechActivityTracker,
                 )
             }
         }
@@ -265,12 +277,14 @@ object Media3EngineFactory {
                 addListener(PlaybackRecoveryListener(this))
                 statsCollector = PlaybackStatsCollector().also(::addAnalyticsListener)
                 videoCadenceEstimator.reset()
+                speechActivityTracker.reset()
                 setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
                     videoCadenceEstimator.onFrame(presentationTimeUs)
                 }
                 addListener(object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         videoCadenceEstimator.reset()
+                        speechActivityTracker.reset()
                         // A new playback holds prefetch until it can play (Nuvio).
                         parallelPrefetchOpen = false
                     }
@@ -428,6 +442,12 @@ object Media3EngineFactory {
     fun currentVideoFormat(): Format? = sessionPlayer?.videoFormat
 
     fun estimatedVideoFrameRate(): Float = videoCadenceEstimator.frameRate
+
+    /** Speech envelope snapshot for the active ExoPlayer session, or null when libmpv owns playback. */
+    fun speechSyncSnapshot(): SpeechAudioSnapshot? {
+        if (sessionRunsMpv || sessionPlayer == null) return null
+        return speechActivityTracker.snapshot()
+    }
 
     /**
      * True when [wanted] changes something only a new player can apply:

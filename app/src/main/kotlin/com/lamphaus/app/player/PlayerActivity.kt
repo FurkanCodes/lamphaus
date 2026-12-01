@@ -62,7 +62,10 @@ import com.lamphaus.core.model.ProviderResult
 import com.lamphaus.core.model.ProviderSubscription
 import com.lamphaus.core.model.SpoilerProtectionSettings
 import com.lamphaus.core.model.ProfilePlaybackPreferences
+import com.lamphaus.core.model.SPEECH_SYNC_MIN_AUDIO_MILLIS
+import com.lamphaus.core.model.SpeechSyncResult
 import com.lamphaus.core.model.StreamCandidate
+import com.lamphaus.core.model.SubtitleSpeechSync
 import com.lamphaus.core.model.SubtitleTrack
 import com.lamphaus.core.model.WatchProgress
 import com.lamphaus.core.model.hasAired
@@ -94,6 +97,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -140,6 +144,9 @@ class PlayerActivity : ComponentActivity() {
     private var seekPreviews: PlaybackSeekPreviews? = null
     private val sidecarLoader = com.lamphaus.core.player.SidecarSubtitleLoader()
     private var subtitleCues: List<com.lamphaus.core.model.SubtitleCue> = emptyList()
+    private var cachedSidecarUrl: String? = null
+    private val speechSyncState = mutableStateOf<SpeechSyncUiState>(SpeechSyncUiState.Idle)
+    private var speechSyncJob: Job? = null
     private var uiPlayer: Player? = null
     private val subtitleStyleState = mutableStateOf(com.lamphaus.core.model.SubtitleStyle())
     private val subtitleDelayState = mutableStateOf(0L)
@@ -405,6 +412,9 @@ class PlayerActivity : ComponentActivity() {
                     onSubtitleLiftChanged = ::applySubtitleLift,
                     onLoadSidecarCues = ::loadSidecarCues,
                     onApplySyncByLine = ::applySyncByLine,
+                    speechSyncState = speechSyncState.value,
+                    onMatchToSpeech = ::matchSubtitlesToSpeech,
+                    onUndoSpeechSync = ::undoSpeechSync,
                     onControlsVisibilityChanged = { visible ->
                         if (!isTelevision && !pictureInPictureState.value) {
                             WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -689,6 +699,10 @@ class PlayerActivity : ComponentActivity() {
     private fun onViewerTrackChoice(trackType: Int, format: Format?) {
         trackDefaults.onViewerChoice(trackType)
         if (trackType == C.TRACK_TYPE_AUDIO) audioFollowsDefaultsState.value = false
+        if (trackType == C.TRACK_TYPE_TEXT) {
+            speechSyncJob?.cancel()
+            speechSyncState.value = SpeechSyncUiState.Idle
+        }
         val playback = request ?: return
         val now = System.currentTimeMillis()
         val selection = format?.facts()?.rememberedSelection(trackType, rememberedSelection, now)
@@ -703,6 +717,10 @@ class PlayerActivity : ComponentActivity() {
     /** "Automatic" in the audio or subtitle panel: back to the defaults for [trackType]. */
     private fun restoreTrackDefaults(trackType: Int) {
         if (trackType == C.TRACK_TYPE_AUDIO) audioFollowsDefaultsState.value = true
+        if (trackType == C.TRACK_TYPE_TEXT) {
+            speechSyncJob?.cancel()
+            speechSyncState.value = SpeechSyncUiState.Idle
+        }
         trackDefaults.restoreDefaults(trackType)
     }
 
@@ -1601,28 +1619,64 @@ class PlayerActivity : ComponentActivity() {
         refreshRoute()
     }
 
+    private sealed interface ActiveSubtitleSelection {
+        data object None : ActiveSubtitleSelection
+        data object BuiltIn : ActiveSubtitleSelection
+        data class Sidecar(val track: SubtitleTrack) : ActiveSubtitleSelection
+    }
+
+    private fun isBitmapSubtitle(track: SubtitleTrack): Boolean {
+        val format = track.format?.lowercase().orEmpty()
+        return format in setOf("pgs", "sup", "vobsub", "idx", "dvd") ||
+            track.url.substringBefore('?').lowercase().let { url ->
+                url.endsWith(".sup") || url.endsWith(".sub") || url.endsWith(".idx")
+            }
+    }
+
+    private fun activeSubtitleSelection(): ActiveSubtitleSelection {
+        val tracks = controller?.currentTracks ?: return ActiveSubtitleSelection.None
+        val selectedFormat = tracks.groups
+            .asSequence()
+            .filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { group ->
+                (0 until group.length)
+                    .asSequence()
+                    .filter { group.isTrackSelected(it) }
+                    .map { group.getTrackFormat(it) }
+            }
+            .firstOrNull()
+            ?: return ActiveSubtitleSelection.None
+        val addonTrackId = com.lamphaus.core.model.sourceTrackId(selectedFormat.id)
+            ?: return ActiveSubtitleSelection.BuiltIn
+        val track = request?.source?.subtitles?.firstOrNull { it.id == addonTrackId }
+            ?: return ActiveSubtitleSelection.BuiltIn
+        return ActiveSubtitleSelection.Sidecar(track)
+    }
+
     /**
-     * Sync by line (plan §4): loads the active sidecar, and applies the
-     * computed shift when the viewer presses Sync on a line. Text sidecars
-     * only — bitmap subtitles keep manual timing.
+     * Sync by line (plan §4): loads the active sidecar (falling back to the
+     * first text sidecar when none is selected), and applies the computed shift
+     * when the viewer presses Sync on a line. Text sidecars only — bitmap
+     * subtitles keep manual timing.
      */
     fun loadSidecarCues(onResult: (List<com.lamphaus.core.model.SubtitleCue>) -> Unit) {
-        val sidecar = request?.source?.subtitles
-            ?.firstOrNull { track ->
-                val format = track.format?.lowercase().orEmpty()
-                format in setOf("srt", "vtt", "ttml", "ssa", "ass") ||
-                    track.url.substringBefore('?').let { url ->
-                        url.endsWith(".srt") || url.endsWith(".vtt") || url.endsWith(".ttml") ||
-                            url.endsWith(".ssa") || url.endsWith(".ass")
-                    }
-            }
+        val activeSidecar = (activeSubtitleSelection() as? ActiveSubtitleSelection.Sidecar)?.track
+            ?.takeUnless(::isBitmapSubtitle)
+        val sidecar = activeSidecar
+            ?: request?.source?.subtitles?.firstOrNull { !isBitmapSubtitle(it) }
             ?: run {
                 onResult(emptyList())
                 return
             }
-        lifecycleScope.launch {
-            subtitleCues = sidecarLoader.load(sidecar.url) ?: emptyList()
+        if (cachedSidecarUrl == sidecar.url && subtitleCues.isNotEmpty()) {
             onResult(subtitleCues)
+            return
+        }
+        lifecycleScope.launch {
+            val loaded = sidecarLoader.load(sidecar.url) ?: emptyList()
+            cachedSidecarUrl = sidecar.url
+            subtitleCues = loaded
+            onResult(loaded)
         }
     }
 
@@ -1636,10 +1690,105 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
+     * On-device "Match to speech" subtitle auto-sync (PLY-SUB-02): correlates
+     * the recent speech-band envelope against the selected add-on text sidecar.
+     */
+    fun matchSubtitlesToSpeech() {
+        speechSyncJob?.cancel()
+        val snapshot = Media3EngineFactory.speechSyncSnapshot()
+        if (snapshot == null) {
+            speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.MPV_ENGINE)
+            return
+        }
+        if (snapshot.isPassthrough) {
+            speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.PASSTHROUGH)
+            return
+        }
+        val sidecar = when (val selection = activeSubtitleSelection()) {
+            ActiveSubtitleSelection.None -> {
+                speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.NO_SUBTITLE_SELECTED)
+                return
+            }
+            ActiveSubtitleSelection.BuiltIn -> {
+                speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.EMBEDDED_SUBTITLE)
+                return
+            }
+            is ActiveSubtitleSelection.Sidecar -> selection.track
+        }
+        if (isBitmapSubtitle(sidecar)) {
+            speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.LOAD_FAILED)
+            return
+        }
+        val initialWindow = snapshot.window
+        if (initialWindow == null || initialWindow.durationMillis < SPEECH_SYNC_MIN_AUDIO_MILLIS) {
+            speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.NEEDS_MORE_SPEECH)
+            return
+        }
+        speechSyncState.value = SpeechSyncUiState.Matching
+        speechSyncJob = lifecycleScope.launch {
+            val cues = if (cachedSidecarUrl == sidecar.url && subtitleCues.isNotEmpty()) {
+                subtitleCues
+            } else {
+                val loaded = sidecarLoader.load(sidecar.url) ?: emptyList()
+                cachedSidecarUrl = sidecar.url
+                subtitleCues = loaded
+                loaded
+            }
+            if (cues.isEmpty()) {
+                speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.LOAD_FAILED)
+                return@launch
+            }
+            val latestSnapshot = Media3EngineFactory.speechSyncSnapshot()
+            if (latestSnapshot == null) {
+                speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.MPV_ENGINE)
+                return@launch
+            }
+            if (latestSnapshot.isPassthrough) {
+                speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.PASSTHROUGH)
+                return@launch
+            }
+            val window = latestSnapshot.window
+            if (window == null || window.durationMillis < SPEECH_SYNC_MIN_AUDIO_MILLIS) {
+                speechSyncState.value = SpeechSyncUiState.Failed(SpeechSyncFailure.NEEDS_MORE_SPEECH)
+                return@launch
+            }
+            val result = withContext(Dispatchers.Default) {
+                SubtitleSpeechSync.align(
+                    window = window,
+                    cues = cues,
+                    currentDelayMillis = subtitleDelayState.value,
+                )
+            }
+            when (result) {
+                is SpeechSyncResult.Aligned -> {
+                    val previous = subtitleDelayState.value
+                    applySubtitleDelay(result.delayMillis, clearSpeechSyncState = false)
+                    speechSyncState.value = SpeechSyncUiState.Applied(previous, result.delayMillis)
+                }
+                is SpeechSyncResult.AlreadyInSync -> {
+                    speechSyncState.value = SpeechSyncUiState.AlreadyInSync
+                }
+                is SpeechSyncResult.Unmatched -> {
+                    speechSyncState.value = SpeechSyncUiState.Failed(mapSpeechSyncUnmatched(result.reason))
+                }
+            }
+        }
+    }
+
+    fun undoSpeechSync() {
+        val applied = speechSyncState.value as? SpeechSyncUiState.Applied ?: return
+        applySubtitleDelay(applied.previousDelayMillis)
+    }
+
+    /**
      * Applies subtitle timing to the active engine without restarting
      * playback (plan §4) and remembers it per profile/video/source.
      */
-    fun applySubtitleDelay(delayMillis: Long) {
+    fun applySubtitleDelay(delayMillis: Long, clearSpeechSyncState: Boolean = true) {
+        if (clearSpeechSyncState) {
+            speechSyncJob?.cancel()
+            speechSyncState.value = SpeechSyncUiState.Idle
+        }
         applySubtitleDelayToEngine(delayMillis)
         val playback = request ?: return
         subtitleDelaySaveJob?.cancel()
@@ -1678,6 +1827,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun restoreSourceTiming(playback: PlaybackRequest) {
+        speechSyncJob?.cancel()
+        speechSyncState.value = SpeechSyncUiState.Idle
+        cachedSidecarUrl = null
+        subtitleCues = emptyList()
         subtitleDelayState.value = 0L
         applySubtitleDelayToEngine(0L)
         lifecycleScope.launch {

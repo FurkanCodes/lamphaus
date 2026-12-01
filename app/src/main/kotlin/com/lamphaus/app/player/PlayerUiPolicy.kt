@@ -1,8 +1,39 @@
 package com.lamphaus.app.player
 
+import com.lamphaus.core.model.SpeechSyncUnmatchedReason
 import com.lamphaus.core.model.SubtitleCue
 import java.util.Locale
 import kotlin.math.abs
+
+internal enum class SpeechSyncFailure {
+    MPV_ENGINE,
+    PASSTHROUGH,
+    NO_SUBTITLE_SELECTED,
+    EMBEDDED_SUBTITLE,
+    NEEDS_MORE_SPEECH,
+    NOT_ENOUGH_DIALOGUE,
+    NOT_ENOUGH_SUBTITLES,
+    LOW_CONFIDENCE,
+    LOAD_FAILED,
+}
+
+internal sealed interface SpeechSyncUiState {
+    data object Idle : SpeechSyncUiState
+    data object Matching : SpeechSyncUiState
+    data class Applied(
+        val previousDelayMillis: Long,
+        val newDelayMillis: Long,
+    ) : SpeechSyncUiState
+    data object AlreadyInSync : SpeechSyncUiState
+    data class Failed(val reason: SpeechSyncFailure) : SpeechSyncUiState
+}
+
+internal fun mapSpeechSyncUnmatched(reason: SpeechSyncUnmatchedReason): SpeechSyncFailure = when (reason) {
+    SpeechSyncUnmatchedReason.NEEDS_MORE_SPEECH -> SpeechSyncFailure.NEEDS_MORE_SPEECH
+    SpeechSyncUnmatchedReason.NOT_ENOUGH_DIALOGUE -> SpeechSyncFailure.NOT_ENOUGH_DIALOGUE
+    SpeechSyncUnmatchedReason.NOT_ENOUGH_SUBTITLES -> SpeechSyncFailure.NOT_ENOUGH_SUBTITLES
+    SpeechSyncUnmatchedReason.LOW_CONFIDENCE -> SpeechSyncFailure.LOW_CONFIDENCE
+}
 
 internal const val SUBTITLE_LANGUAGE_OFF = "off"
 internal const val SUBTITLE_LANGUAGE_UNKNOWN = "und"
