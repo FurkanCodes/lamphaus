@@ -153,9 +153,14 @@ class SubtitleSpeechSyncTest {
     fun `ignores SDH non-speech cues and static banners`() {
         assertFalse(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "[music playing]")))
         assertFalse(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "(explosion)")))
+        assertFalse(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "{\\an8}")))
+        assertFalse(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "<i></i>")))
         assertFalse(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "♪ ♪")))
         assertFalse(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 20_000L, "Directed by someone")))
         assertTrue(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "[sighs] Let's go.")))
+        assertTrue(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "{\\i1}Hello{\\i0}")))
+        assertTrue(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "<i>Hello</i>")))
+        assertTrue(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "(Hello")))
         assertTrue(SubtitleSpeechSync.isSpokenCue(SubtitleCue(0L, 2_000L, "♪ la la ♪")))
 
         val spokenSpans = listOf(

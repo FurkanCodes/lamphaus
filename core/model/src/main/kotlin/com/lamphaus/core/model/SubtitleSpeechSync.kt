@@ -78,9 +78,6 @@ object SubtitleSpeechSync {
     private const val MIN_PEAK_Z_SCORE = 3.2f
     private const val MIN_PEAK_MARGIN = 0.06f
 
-    private val BRACKET_TAG = Regex("\\[[^\\]]*]|\\([^)]*\\)|\\{[^}]*}|<[^>]*>")
-    private val MUSIC_NOTE = Regex("[♪♫]+")
-
     /**
      * Keeps genuine spoken lines while discarding static banners, long credits,
      * and hearing-impaired sound descriptors such as `[music playing]`.
@@ -88,10 +85,33 @@ object SubtitleSpeechSync {
     fun isSpokenCue(cue: SubtitleCue): Boolean {
         val duration = cue.endMillis - cue.startMillis
         if (duration <= 0L || duration > MAX_SPOKEN_CUE_DURATION_MILLIS) return false
-        val cleaned = cue.text
-            .replace(BRACKET_TAG, " ")
-            .replace(MUSIC_NOTE, " ")
-        return cleaned.any(Char::isLetterOrDigit)
+        return hasSpokenContent(cue.text)
+    }
+
+    private fun hasSpokenContent(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val closer = when (c) {
+                '[' -> ']'
+                '(' -> ')'
+                '{' -> '}'
+                '<' -> '>'
+                else -> '\u0000'
+            }
+            if (closer != '\u0000') {
+                val closeIdx = text.indexOf(closer, i + 1)
+                if (closeIdx != -1) {
+                    i = closeIdx + 1
+                    continue
+                }
+            }
+            if (c != '♪' && c != '♫' && c.isLetterOrDigit()) {
+                return true
+            }
+            i++
+        }
+        return false
     }
 
     fun align(
