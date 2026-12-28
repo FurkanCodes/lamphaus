@@ -2392,6 +2392,16 @@ internal fun TvDiscover(
     val forYouRows = if (showForYou) forYouSections(forYou) else emptyList()
     val firstType = if (forYouOffered) 1 else 0
     val typeRow = rememberTvRowFocus(if (showForYou) 0 else firstType + types.indexOf(selectedType).coerceAtLeast(0))
+    // Rating can empty a whole row; focus then goes to the strip instead of nowhere (TV-FOC-01).
+    var focusedRow by remember { mutableStateOf<String?>(null) }
+    val focusedRowGone = showForYou && focusedRow != null && forYouRows.none { it.id == focusedRow }
+    LaunchedEffect(focusedRowGone) {
+        // The strip clears focusedRow once it has focus; clearing it here would cancel this move.
+        if (!focusedRowGone) return@LaunchedEffect
+        gridState.scrollToItem(0)
+        withFrameNanos { }
+        runCatching { initialFocusRequester.requestFocus() }
+    }
     // The title that was opened may be gone on return: watched, saved, or rated.
     if (showForYou && restoreMediaKey != null && forYouRows.none { row -> row.items.any { it.stableKey == restoreMediaKey } }) {
         LaunchedEffect(restoreMediaKey) {
@@ -2444,7 +2454,10 @@ internal fun TvDiscover(
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         item(key = "discover-selectors", span = fullSpan, contentType = "selectors") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.onFocusChanged { if (it.hasFocus) focusedRow = null },
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 // Type first, then that type's catalogs, so "Popular" is never
                 // ambiguous between movies and series. Lazy: with many add-ons
                 // only the visible chips are composed and measured (QA-08).
@@ -2548,7 +2561,10 @@ internal fun TvDiscover(
                     TvCatalogRow(
                         section = section,
                         onMedia = onMedia,
-                        onFocused = onFocused,
+                        onFocused = {
+                            focusedRow = section.id
+                            onFocused(it)
+                        },
                         onLoadMore = {},
                         onRetry = {},
                         restoreMediaKey = restoreMediaKey,

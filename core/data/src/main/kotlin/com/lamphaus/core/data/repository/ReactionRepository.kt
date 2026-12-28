@@ -21,23 +21,32 @@ class ReactionRepository(
     /** What [toggle] left behind: the title's reaction now, and whether the account has it too. */
     data class Outcome(val reaction: Reaction?, val synced: Boolean)
 
-    private val mutex = Mutex()
+    private val local = Mutex()
+    private val upload = Mutex()
 
     fun reactions(profileId: String): Flow<List<TitleReaction>> = library.reactions(profileId)
 
     /** Sets [reaction], replacing the other one; choosing the same one again clears it. */
-    suspend fun toggle(profileId: String, userId: String?, media: MediaPreview, reaction: Reaction): Outcome =
-        // One at a time, uploads included, so quick changes reach the account in order.
-        mutex.withLock {
-            val current = library.reactions(profileId).first().firstOrNull { it.mediaKey == media.stableKey }
-            if (current?.reaction == reaction) {
+    suspend fun toggle(profileId: String, userId: String?, media: MediaPreview, reaction: Reaction): Outcome {
+        val now = local.withLock {
+            if (current(profileId, media)?.reaction == reaction) {
                 library.removeReaction(profileId, media.stableKey)
-                val synced = userId == null || gateway.deleteReaction(userId, profileId, media.stableKey).isSuccess
-                Outcome(null, synced)
+                null
             } else {
-                val row = TitleReaction(profileId, media.stableKey, media, reaction, clock())
-                library.saveReaction(row)
-                Outcome(reaction, userId == null || gateway.saveReaction(userId, row).isSuccess)
+                library.saveReaction(TitleReaction(profileId, media.stableKey, media, reaction, clock()))
+                reaction
             }
         }
+        if (userId == null) return Outcome(now, synced = true)
+        // The device never waits for the network. Each upload sends what is
+        // saved by then, so quick changes always end with the latest one.
+        val result = upload.withLock {
+            current(profileId, media)?.let { gateway.saveReaction(userId, it) }
+                ?: gateway.deleteReaction(userId, profileId, media.stableKey)
+        }
+        return Outcome(now, result.isSuccess)
+    }
+
+    private suspend fun current(profileId: String, media: MediaPreview): TitleReaction? =
+        library.reactions(profileId).first().firstOrNull { it.mediaKey == media.stableKey }
 }

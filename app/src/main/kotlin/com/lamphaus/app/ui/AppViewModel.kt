@@ -1151,9 +1151,6 @@ class AppViewModel(
         )
     }.distinctUntilChanged()
 
-    /** The profile whose last refresh failed. */
-    private val forYouFailedProfile = MutableStateFlow<String?>(null)
-
     private fun tasteStream(profileId: String) = combine(
         container.reactionRepository.reactions(profileId),
         container.libraryRepository.library(profileId),
@@ -1167,14 +1164,14 @@ class AppViewModel(
             combine(
                 tasteStream(profileId),
                 container.recommendationRepository.pool(profileId),
-                forYouFailedProfile,
-            ) { taste, pool, failedProfile ->
+                container.recommendationRepository.failedProfiles,
+            ) { taste, pool, failedProfiles ->
                 forYouState(
                     available = true,
                     hasKey = access.hasKey,
                     taste = taste,
                     candidates = pool?.candidates,
-                    failed = failedProfile == profileId,
+                    failed = profileId in failedProfiles,
                     epochDay = java.time.LocalDate.now().toEpochDay(),
                 )
             }.conflate().flowOn(Dispatchers.Default)
@@ -1190,10 +1187,7 @@ class AppViewModel(
         val profileId = access.profileId?.takeIf { access.available && access.hasKey } ?: return@launch
         val taste = withContext(Dispatchers.Default) { tasteStream(profileId).first() }
         if (!taste.enough) return@launch
-        if (force) forYouFailedProfile.value = null
         container.recommendationRepository.refresh(profileId, taste.seeds, force)
-            .onSuccess { fetched -> if (fetched) forYouFailedProfile.value = null }
-            .onFailure { forYouFailedProfile.value = profileId }
     }
 
     private fun ContentMenuTarget.withCurrentProgress(progressRows: List<WatchProgress>): ContentMenuTarget {

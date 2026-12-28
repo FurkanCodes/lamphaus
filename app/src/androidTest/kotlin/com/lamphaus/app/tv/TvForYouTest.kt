@@ -70,6 +70,17 @@ class TvForYouTest {
     }
 
     @Test
+    fun TV_FOC_01_aRowThatDisappearsHandsFocusToTheStrip() {
+        show()
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        assertEquals("Movie 11", focusedMedia)
+        compose.runOnIdle { forYou = forYou.copy(rows = forYou.rows.take(1)) }
+        compose.waitForIdle()
+        compose.onNode(isFocused() and hasText("For you")).assertExists()
+    }
+
+    @Test
     fun SHR_PROD_20_choosingATypeKeepsFocusOnTheStripAndSwapsThePage() {
         show()
         press(Key.DirectionRight)

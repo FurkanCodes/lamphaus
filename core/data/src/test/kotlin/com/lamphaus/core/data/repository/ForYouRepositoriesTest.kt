@@ -14,10 +14,15 @@ import com.lamphaus.core.model.RecommendationSeed
 import com.lamphaus.core.model.TitleReaction
 import java.io.IOException
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +54,20 @@ class ForYouRepositoriesTest {
 
         assertEquals(ReactionRepository.Outcome(Reaction.LOVED, synced = false), reactions.toggle("p", "u", movie, Reaction.LOVED))
         assertEquals(1, library.rows.value.size)
+    }
+
+    @Test
+    fun `a slow upload never holds up the next change, and the last one wins`() = runBlocking {
+        val network = CompletableDeferred<Unit>()
+        gateway.gate = network
+        val first = launch { reactions.toggle("p", "u", movie, Reaction.LOVED) }
+        while (gateway.waiting == 0) yield()
+        val second = launch { reactions.toggle("p", "u", movie, Reaction.NOT_FOR_ME) }
+        withTimeout(2_000) { library.rows.first { rows -> rows.singleOrNull()?.reaction == Reaction.NOT_FOR_ME } }
+
+        network.complete(Unit)
+        joinAll(first, second)
+        assertEquals("save NOT_FOR_ME", gateway.calls.last())
     }
 
     @Test
@@ -91,12 +110,16 @@ class ForYouRepositoriesTest {
         failing = true
         assertTrue(recommendations.refresh("p", seeds).isFailure)
         assertEquals(1L, shown())
+        assertEquals(setOf("p"), recommendations.failedProfiles.first())
 
         failing = false
         assertFalse(recommendations.refresh("p", seeds).getOrThrow())
         assertEquals(2, asked)
+        // Waiting is still a failure to the viewer, so Retry stays.
+        assertEquals(setOf("p"), recommendations.failedProfiles.first())
         assertTrue(recommendations.refresh("p", seeds, force = true).getOrThrow())
         assertEquals(3L, shown())
+        assertTrue(recommendations.failedProfiles.first().isEmpty())
     }
 
     @Test
@@ -120,7 +143,11 @@ class ForYouRepositoriesTest {
     private class FakeGateway : CloudSyncGateway by LocalCloudSyncGateway() {
         val calls = mutableListOf<String>()
         var fail = false
-        private fun answer(call: String): Result<Unit> {
+        var gate: CompletableDeferred<Unit>? = null
+        var waiting = 0
+        private suspend fun answer(call: String): Result<Unit> {
+            waiting++
+            gate?.await()
             calls += call
             return if (fail) Result.failure(IOException("offline")) else Result.success(Unit)
         }

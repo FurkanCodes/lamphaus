@@ -10,8 +10,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -34,7 +36,10 @@ class RecommendationRepository(
     val available: Boolean get() = remote != null
 
     private val mutex = Mutex()
-    private val failedAt = mutableMapOf<String, Long>()
+    private val failedAt = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /** Profiles whose last refresh failed, until one succeeds or Retry asks again. */
+    val failedProfiles: Flow<Set<String>> = failedAt.map { it.keys }
 
     /** The profile's last pool; null until one was fetched. */
     fun pool(profileId: String): Flow<RecommendationPool?> = dao.observeRecommendationCache(profileId)
@@ -58,19 +63,20 @@ class RecommendationRepository(
                 if (!needsRefresh(cached?.fetchedAtEpochMillis, cached?.seedSignature == signature, clock())) {
                     return@withLock Result.success(false)
                 }
-                val failure = failedAt[profileId]
+                val failure = failedAt.value[profileId]
                 if (failure != null && clock() - failure < RETRY_AFTER_MILLIS) return@withLock Result.success(false)
             }
+            if (force) failedAt.update { it - profileId }
             try {
                 val pool = remote.fetch(RecommendationRequest(seeds))
                 val payload = withContext(cpuDispatcher) { json.encodeToString(RecommendationPool.serializer(), pool) }
                 dao.upsertRecommendationCache(RecommendationCacheEntity(profileId, signature, payload, clock()))
-                failedAt -= profileId
+                failedAt.update { it - profileId }
                 Result.success(true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                failedAt[profileId] = clock()
+                failedAt.update { it + (profileId to clock()) }
                 Result.failure(error)
             }
         }
