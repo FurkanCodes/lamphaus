@@ -46,6 +46,30 @@ interface LamphausDao : DetailEnrichmentDao, PlaybackPrefsDao {
     @Query("DELETE FROM library WHERE profileId = :profileId AND mediaKey = :mediaKey")
     suspend fun removeLibrary(profileId: String, mediaKey: String)
 
+    @Query("SELECT * FROM title_reactions WHERE profileId = :profileId ORDER BY updatedAtEpochMillis DESC")
+    fun observeReactions(profileId: String): Flow<List<TitleReactionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReaction(reaction: TitleReactionEntity)
+
+    @Query("DELETE FROM title_reactions WHERE profileId = :profileId AND mediaKey = :mediaKey")
+    suspend fun removeReaction(profileId: String, mediaKey: String)
+
+    @Query("SELECT * FROM recommendation_cache WHERE profileId = :profileId")
+    suspend fun recommendationCache(profileId: String): RecommendationCacheEntity?
+
+    @Query("SELECT * FROM recommendation_cache WHERE profileId = :profileId")
+    fun observeRecommendationCache(profileId: String): Flow<RecommendationCacheEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRecommendationCache(entry: RecommendationCacheEntity)
+
+    @Query("DELETE FROM title_reactions")
+    suspend fun clearReactions()
+
+    @Query("DELETE FROM recommendation_cache")
+    suspend fun clearRecommendationCache()
+
     @Query("SELECT * FROM watch_progress WHERE profileId = :profileId ORDER BY updatedAtEpochMillis DESC")
     fun observeProgress(profileId: String): Flow<List<WatchProgressEntity>>
 

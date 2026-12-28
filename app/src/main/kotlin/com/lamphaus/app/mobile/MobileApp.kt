@@ -1,5 +1,17 @@
 package com.lamphaus.app.mobile
 
+import com.lamphaus.core.model.WatchProgress
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SegmentedButton
+import com.lamphaus.app.ui.opensDiscover
+import com.lamphaus.app.ui.message
+import com.lamphaus.app.ui.forYouSections
+import com.lamphaus.app.ui.RefreshForYou
+import com.lamphaus.app.ui.ForYouStatus
+import com.lamphaus.app.ui.ForYouState
+import com.lamphaus.core.model.Reaction
 import com.lamphaus.app.ui.icons.LamphausIcons
 import androidx.activity.compose.BackHandler
 import android.app.Activity
@@ -685,6 +697,9 @@ private fun MobileSignedInApp(
                             newEpisodePrompt = newEpisodePrompt,
                             onEnableNewEpisodes = enableNewEpisodes,
                             onDismissNewEpisodes = viewModel::dismissNewEpisodePrompt,
+                            reaction = state.reactionTo(detail.preview),
+                            onReact = { reaction: Reaction -> viewModel.react(detail.preview, reaction); Unit }
+                                .takeIf { state.canReact && detail.preview.type == MediaType.MOVIE },
                         )
                     }
                 } else {
@@ -703,7 +718,9 @@ private fun MobileSignedInApp(
                             ) { tab ->
                                 destinationStates.SaveableStateProvider(tab.name) {
                                     when (tab) {
-                                    MobileDestination.HOME -> MobileHomeScreen(
+                                    MobileDestination.HOME -> {
+                                        RefreshForYou(state.forYou.status) { viewModel.refreshForYou() }
+                                        MobileHomeScreen(
                                         state = state,
                                         onMedia = openMedia,
                                         onAddSource = { settingsOpen = true },
@@ -722,10 +739,12 @@ private fun MobileSignedInApp(
                                         onToggleLibrary = viewModel::addToLibrary,
                                         onMenuAction = viewModel::onContentMenuAction,
                                         onOpenMenu = viewModel::openContentMenu,
-                                    )
+                                        )
+                                    }
 
                                     MobileDestination.DISCOVER -> DiscoverScreen(
                                         state = state,
+                                        onRefreshForYou = { force -> viewModel.refreshForYou(force) },
                                         onMedia = openMedia,
                                         restoreMediaKey = pendingMediaFocusKey,
                                         onFocusRestored = { pendingMediaFocusKey = null },
@@ -893,6 +912,7 @@ internal fun MobileFilterChip(
     label: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     FilterChip(
         selected = selected,
@@ -900,6 +920,7 @@ internal fun MobileFilterChip(
         label = label,
         modifier = modifier,
         enabled = enabled,
+        leadingIcon = leadingIcon,
         shape = RoundedCornerShape(20.dp),
         colors = FilterChipDefaults.filterChipColors(
             containerColor = MobileTokens.surfaceRaised,
@@ -910,27 +931,118 @@ internal fun MobileFilterChip(
     )
 }
 
+/** Two views of Discover: suggestions made for the viewer (SHR-PROD-20), and everything the add-ons list. */
 @Composable
-private fun DiscoverScreen(
+internal fun DiscoverScreen(
     state: AppUiState,
+    onRefreshForYou: (force: Boolean) -> Unit,
     onMedia: (MediaPreview, String) -> Unit,
     restoreMediaKey: String?,
     onFocusRestored: () -> Unit,
     onOpenMenu: (ContentMenuTarget) -> Unit,
     onMenuAction: (ContentMenuTarget, ContentMenuAction) -> Unit,
 ) {
+    RefreshForYou(state.forYou.status) { onRefreshForYou(false) }
+    val offered = state.forYou.status != ForYouStatus.UNAVAILABLE
+    // Decided once, so an answer arriving later never swaps the page under the viewer.
+    var forYouSelected by rememberSaveable { mutableStateOf(state.forYou.opensDiscover) }
+    val progressByVideo = remember(state.progress) { state.progress.associateBy { it.videoId } }
+    val completedVideoIds = remember(state.progress) { state.progress.filter { it.completed }.mapTo(mutableSetOf()) { it.videoId } }
+    val inLibrary = { media: MediaPreview -> state.library.any { it.mediaKey == media.stableKey } }
     Column(Modifier.fillMaxSize()) {
         MobileScreenHeader(stringResource(R.string.discover))
+        if (offered) {
+            SingleChoiceSegmentedButtonRow(
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 480.dp).fillMaxWidth(),
+            ) {
+                listOf(true to R.string.for_you, false to R.string.for_you_browse).forEachIndexed { index, (forYou, label) ->
+                    SegmentedButton(
+                        selected = forYouSelected == forYou,
+                        onClick = { forYouSelected = forYou },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                    ) { Text(stringResource(label)) }
+                }
+            }
+        }
         Box(Modifier.weight(1f)) {
-            MediaGrid(
-                media = state.allMedia,
+            if (offered && forYouSelected) {
+                ForYouList(
+                    forYou = state.forYou,
+                    onRetry = { onRefreshForYou(true) },
+                    onMedia = onMedia,
+                    restoreMediaKey = restoreMediaKey,
+                    onFocusRestored = onFocusRestored,
+                    progressByVideo = progressByVideo,
+                    completedVideoIds = completedVideoIds,
+                    inLibrary = inLibrary,
+                    onOpenMenu = onOpenMenu,
+                    onMenuAction = onMenuAction,
+                )
+            } else {
+                MediaGrid(
+                    media = state.allMedia,
+                    onMedia = onMedia,
+                    focusContainerKey = "discover:grid",
+                    restoreMediaKey = restoreMediaKey,
+                    onFocusRestored = onFocusRestored,
+                    progressByVideo = progressByVideo,
+                    completedVideoIds = completedVideoIds,
+                    inLibrary = inLibrary,
+                    onOpenMenu = onOpenMenu,
+                    onMenuAction = onMenuAction,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForYouList(
+    forYou: ForYouState,
+    onRetry: () -> Unit,
+    onMedia: (MediaPreview, String) -> Unit,
+    restoreMediaKey: String?,
+    onFocusRestored: () -> Unit,
+    progressByVideo: Map<String, WatchProgress>,
+    completedVideoIds: Set<String>,
+    inLibrary: (MediaPreview) -> Boolean,
+    onOpenMenu: (ContentMenuTarget) -> Unit,
+    onMenuAction: (ContentMenuTarget, ContentMenuAction) -> Unit,
+) {
+    val loadingTitle = stringResource(R.string.for_you_loading)
+    val sections = if (forYou.status == ForYouStatus.LOADING) {
+        // One placeholder row keeps the row geometry while the first picks arrive (MOB-CMP-09).
+        listOf(CatalogSection(id = "lamphaus:for-you-loading", providerId = "", title = loadingTitle, providerName = "", items = emptyList(), initialLoading = true))
+    } else {
+        forYouSections(forYou)
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = navBarClearancePadding()),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        forYou.message()?.let { message ->
+            item(key = "message") {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 600.dp)) {
+                    Text(stringResource(message), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (forYou.status == ForYouStatus.FAILED) {
+                        TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                    }
+                }
+            }
+        }
+        uniqueItems(sections, key = CatalogSection::id) { section ->
+            CatalogRow(
+                section = section,
                 onMedia = onMedia,
-                focusContainerKey = "discover:grid",
+                focusContainerKey = "discover:${section.id}",
+                onLoadMore = {},
+                onRetry = {},
                 restoreMediaKey = restoreMediaKey,
                 onFocusRestored = onFocusRestored,
-                progressByVideo = state.progress.associateBy { it.videoId },
-                completedVideoIds = state.progress.filter { it.completed }.mapTo(mutableSetOf()) { it.videoId },
-                inLibrary = { media -> state.library.any { it.mediaKey == media.stableKey } },
+                progressByVideo = progressByVideo,
+                completedVideoIds = completedVideoIds,
+                inLibrary = inLibrary,
                 onOpenMenu = onOpenMenu,
                 onMenuAction = onMenuAction,
             )

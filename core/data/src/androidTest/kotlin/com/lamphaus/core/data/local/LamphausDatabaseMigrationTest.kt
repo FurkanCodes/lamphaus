@@ -132,6 +132,36 @@ class LamphausDatabaseMigrationTest {
     }
 
     @Test
+    fun migration6To7_keepsUserDataAndCreatesReactionTables() {
+        migrationHelper.createDatabase(MIGRATION_DATABASE_NAME, 6).apply {
+            insertVersion4Fixtures()
+            close()
+        }
+
+        val migrated = migrationHelper.runMigrationsAndValidate(
+            MIGRATION_DATABASE_NAME,
+            7,
+            true,
+            *LamphausDatabase.ALL_MIGRATIONS,
+        )
+
+        assertSingleValue(migrated, "SELECT name FROM profiles WHERE id = 'profile-1'", "Living Room")
+        assertSingleValue(migrated, "SELECT mediaKey FROM library WHERE profileId = 'profile-1'", "movie:1")
+        assertSingleValue(migrated, "SELECT positionMillis FROM watch_progress WHERE videoId = 'video-1'", 42_000L)
+
+        migrated.execSQL(
+            "INSERT INTO title_reactions(profileId, mediaKey, previewJson, reaction, updatedAtEpochMillis) VALUES (?, ?, ?, ?, ?)",
+            arrayOf<Any?>("profile-1", "movie:1", "{}", "LOVED", 400L),
+        )
+        migrated.execSQL(
+            "INSERT INTO recommendation_cache(profileId, seedSignature, payloadJson, fetchedAtEpochMillis) VALUES (?, ?, ?, ?)",
+            arrayOf<Any?>("profile-1", "tt1=3.0", "{}", 401L),
+        )
+        assertSingleValue(migrated, "SELECT reaction FROM title_reactions WHERE mediaKey = 'movie:1'", "LOVED")
+        assertSingleValue(migrated, "SELECT fetchedAtEpochMillis FROM recommendation_cache", 401L)
+    }
+
+    @Test
     fun freshVersion6Database_opensWithPlaybackTables() {
         val database = Room.inMemoryDatabaseBuilder(context, LamphausDatabase::class.java)
             .allowMainThreadQueries()

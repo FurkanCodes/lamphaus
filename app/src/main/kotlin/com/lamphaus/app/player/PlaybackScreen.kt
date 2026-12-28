@@ -305,6 +305,9 @@ internal fun PlaybackScreen(
     onUpNextNo: () -> Unit = {},
     /** Finished screen: play this title again from the start. */
     onWatchAgain: () -> Unit = {},
+    /** The movie's reaction, for its credits and the Finished screen; a null [onReact] hides them (SHR-PROD-20). */
+    reaction: com.lamphaus.core.model.Reaction? = null,
+    onReact: ((com.lamphaus.core.model.Reaction) -> Unit)? = null,
     episodeSwitch: EpisodeSwitchState? = null,
     onSelectEpisode: (com.lamphaus.core.model.Episode) -> Unit = {},
     /** Audio follows the profile defaults (the panel's Automatic row); null reads the player's overrides. */
@@ -457,6 +460,14 @@ internal fun PlaybackScreen(
     // A skip button or next-episode card holding TV focus receives Select and
     // left/right itself instead of the hidden-chrome seek shortcuts.
     var cueFocused by remember { mutableStateOf(false) }
+    // Its own flag: the skip button leaving must not clear it.
+    var ratingFocused by remember { mutableStateOf(false) }
+    // Known credits only; a guess could cover a film's last scene (SHR-PROD-20).
+    val movieCredits = request.episode == null && SkipSegmentPolicy.activeSegment(
+        segments.filter { it.type == PlaybackSegmentType.ENDING },
+        snapshot.positionMillis,
+        snapshot.durationMillis,
+    ) != null
     val nextEpisode = request.nextEpisode
     val timingReady = NextEpisodePolicy.shouldShowCard(
         positionMillis = snapshot.positionMillis,
@@ -614,7 +625,7 @@ internal fun PlaybackScreen(
                 if (endPromptShown) return@onPreviewKeyEvent false
                 // Any key is interaction: it restarts the auto-hide and pause-overlay timers.
                 interactionVersion++
-                if (cueFocused && !controlsVisible && event.key in CUE_KEYS) return@onPreviewKeyEvent false
+                if ((cueFocused || ratingFocused) && !controlsVisible && event.key in CUE_KEYS) return@onPreviewKeyEvent false
                 if (pauseOverlayVisible && event.key !in PLAY_PAUSE_KEYS) {
                     // The first key only dismisses the overlay; it never seeks or moves focus.
                     revealControls()
@@ -969,6 +980,22 @@ internal fun PlaybackScreen(
                     .padding(start = cueHorizontalPadding, bottom = cueBottomPadding),
             )
         }
+        if (cuesAllowed && !locked && onReact != null) {
+            CreditsRating(
+                inCredits = movieCredits,
+                reaction = reaction,
+                controlsVisible = controlsVisible,
+                isTelevision = isTelevision,
+                reducedMotion = reducedMotion,
+                onReact = onReact,
+                onFocusChanged = { ratingFocused = it },
+                modifier = Modifier.align(if (wideLayout || isTelevision) Alignment.BottomEnd else Alignment.BottomStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                    .padding(horizontal = cueHorizontalPadding)
+                    // Compact width has no room beside the skip button, so it sits above.
+                    .padding(bottom = cueBottomPadding + if (wideLayout || isTelevision) 0.dp else 64.dp),
+            )
+        }
         val nextEpisodeFocus = remember { FocusRequester() }
         AnimatedVisibility(
             visible = cuesAllowed && !locked && nextEpisodeCardVisible,
@@ -1284,6 +1311,8 @@ internal fun PlaybackScreen(
                     isTelevision = isTelevision,
                     onWatchAgain = onWatchAgain,
                     onClose = onExit,
+                    reaction = reaction,
+                    onReact = onReact,
                 )
                 null -> Unit
             }

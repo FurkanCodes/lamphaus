@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.onFocusChanged
 internal class TvRowFocus(initialIndex: Int) {
     internal val entry = FocusRequester()
     internal var entryIndex by mutableIntStateOf(initialIndex)
+    internal var hasFocus by mutableStateOf(false)
 }
 
 @Composable
@@ -79,7 +80,31 @@ internal fun Modifier.tvRowFocus(row: TvRowFocus, plainRow: Boolean = false): Mo
 internal fun Modifier.tvRowItem(row: TvRowFocus, index: Int): Modifier {
     val isEntry by remember(row, index) { derivedStateOf { row.entryIndex == index } }
     return (if (isEntry) focusRequester(row.entry) else this)
-        .onFocusChanged { if (it.isFocused) row.entryIndex = index }
+        .onFocusChanged {
+            if (it.isFocused) row.entryIndex = index
+            if (it.isFocused || row.entryIndex == index) row.hasFocus = it.isFocused
+        }
+}
+
+/**
+ * Keeps focus in [row] when the focused card leaves it, as a rated movie
+ * leaves For You (SHR-PROD-20): the card now in its place takes focus, or the
+ * last one. The check runs in composition, before the card is removed.
+ */
+@Composable
+internal fun TvRowKeepsFocus(row: TvRowFocus, keys: List<String>) {
+    val previous = remember { arrayOf(keys) }
+    val gone = remember(keys) {
+        val focusedKey = previous[0].getOrNull(row.entryIndex)
+        previous[0] = keys
+        row.hasFocus && focusedKey != null && keys.isNotEmpty() && focusedKey !in keys
+    }
+    LaunchedEffect(keys) {
+        if (!gone) return@LaunchedEffect
+        row.entryIndex = row.entryIndex.coerceIn(keys.indices)
+        withFrameNanos { }
+        runCatching { row.entry.requestFocus() }
+    }
 }
 
 /**

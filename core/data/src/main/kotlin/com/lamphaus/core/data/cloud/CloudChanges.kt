@@ -4,6 +4,7 @@ import com.lamphaus.core.data.preferences.SyncedSettings
 import com.lamphaus.core.model.ArtworkOverride
 import com.lamphaus.core.model.LibraryEntry
 import com.lamphaus.core.model.Profile
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 
 /**
@@ -33,6 +34,7 @@ data class CloudChanges(
      * cursor (always on a full pull): only then does the device fetch them.
      */
     val providersChanged: Boolean,
+    val reactions: List<TitleReaction> = emptyList(),
 )
 
 /** A row another device removed; each key lives within one profile. */
@@ -46,6 +48,7 @@ enum class CloudCollection(val wireName: String) {
     LIBRARY("library"),
     PROGRESS("progress"),
     ARTWORK_OVERRIDE("artwork_override"),
+    REACTION("reaction"),
     ;
 
     companion object {

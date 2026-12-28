@@ -45,8 +45,13 @@ export default function PrivacyPage() {
           <h2>Why we collect it</h2>
           <p>
             Your account links your devices together: it's what makes your
-            library, playback progress and profiles follow you between screens.
-            Without it, every device would be a stranger.
+            library, playback progress, movie reactions and profiles follow you
+            between screens. Without it, every device would be a stranger.
+          </p>
+          <p>
+            If you add your own TMDB key, For You sends TMDB the ids of up to
+            eight movies you finished, saved or loved to find similar ones.
+            Your name and account are never part of that request.
           </p>
         </section>
         <section>

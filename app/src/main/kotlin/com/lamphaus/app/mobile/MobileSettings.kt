@@ -892,6 +892,12 @@ private fun SettingsBrowsingPage(state: AppUiState, viewModel: AppViewModel) {
                     onCheckedChange = viewModel::setHideUnreleased,
                 )
                 PlaybackSettingRow(
+                    title = stringResource(R.string.picked_for_you_setting),
+                    description = stringResource(R.string.picked_for_you_setting_description),
+                    checked = state.pickedForYou,
+                    onCheckedChange = viewModel::setPickedForYou,
+                )
+                PlaybackSettingRow(
                     title = stringResource(R.string.fits_tonight_setting),
                     description = stringResource(R.string.fits_tonight_setting_description),
                     checked = state.fitsTonight,

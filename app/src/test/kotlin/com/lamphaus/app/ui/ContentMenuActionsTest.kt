@@ -4,12 +4,23 @@ import com.lamphaus.core.model.Episode
 import com.lamphaus.core.model.MediaPreview
 import com.lamphaus.core.model.MediaType
 import com.lamphaus.core.model.WatchProgress
+import com.lamphaus.core.model.Reaction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContentMenuActionsTest {
+    @Test
+    fun `SHR-PROD-20 reactions are offered on movies only, and only where For You exists`() {
+        fun media(type: MediaType) = MediaPreview("tt1", type, type.name.lowercase(), "One")
+        val reactions = Reaction.entries.map { ContentMenuAction.React(it) }
+
+        assertTrue(ContentMenuTarget(media(MediaType.MOVIE), canReact = true).menuActions().containsAll(reactions))
+        assertTrue(ContentMenuTarget(media(MediaType.MOVIE)).menuActions().none { it is ContentMenuAction.React })
+        assertTrue(ContentMenuTarget(media(MediaType.SERIES), canReact = true).menuActions().none { it is ContentMenuAction.React })
+    }
+
     @Test
     fun `QA-01 completed movie poster exposes unwatched without continue-watching removal`() {
         val target = ContentMenuTarget(movie, progress = progress(completed = true))

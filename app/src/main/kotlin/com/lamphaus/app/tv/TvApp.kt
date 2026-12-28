@@ -1,5 +1,14 @@
 package com.lamphaus.app.tv
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.layout
+import com.lamphaus.app.ui.pickedForYouSection
+import com.lamphaus.app.ui.opensDiscover
+import com.lamphaus.app.ui.message
+import com.lamphaus.app.ui.forYouSections
+import com.lamphaus.app.ui.RefreshForYou
+import com.lamphaus.app.ui.ForYouStatus
+import com.lamphaus.app.ui.ForYouState
 import com.lamphaus.app.ui.icons.LamphausIcons
 import com.lamphaus.app.ui.withUpNext
 import com.lamphaus.app.ui.UpNextItem
@@ -31,6 +40,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -209,6 +220,10 @@ import com.lamphaus.core.model.ArtworkProviderResult
 import com.lamphaus.core.model.Episode
 import com.lamphaus.core.model.MediaDetail
 import com.lamphaus.core.model.MediaPreview
+import com.lamphaus.app.ui.icon
+import com.lamphaus.app.ui.label
+import com.lamphaus.app.ui.menuLabel
+import com.lamphaus.core.model.Reaction
 import com.lamphaus.core.model.WatchProgress
 import com.lamphaus.core.model.DetailEnrichment
 import com.lamphaus.core.model.RatingSourceScore
@@ -407,7 +422,8 @@ fun TvApp(
                             restoreMenuFocus = action == ContentMenuAction.ToggleLibrary ||
                                 action == ContentMenuAction.MarkWatched ||
                                 action == ContentMenuAction.MarkUnwatched ||
-                                action == ContentMenuAction.RemoveFromContinueWatching
+                                action == ContentMenuAction.RemoveFromContinueWatching ||
+                                action is ContentMenuAction.React
                             viewModel.onContentMenuAction(action)
                         },
                     )
@@ -557,9 +573,10 @@ internal fun TvContentMenuDialog(
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
             ) {
+                // Up to seven actions: they scroll into view rather than clip (TV-NAV-05).
                 Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -618,7 +635,7 @@ internal fun TvContentMenuDialog(
                     actions.forEachIndexed { index, action ->
                         TvAction(
                             label = tvContentMenuLabel(action, target, inLibrary),
-                            icon = tvContentMenuIcon(action, inLibrary),
+                            icon = tvContentMenuIcon(action, inLibrary, target.reaction),
                             enabled = !menu.resolving,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -656,15 +673,17 @@ private fun tvContentMenuLabel(
     ContentMenuAction.MarkUnwatched -> stringResource(R.string.content_menu_mark_unwatched)
     ContentMenuAction.RemoveFromContinueWatching -> stringResource(R.string.content_menu_remove_continue)
     ContentMenuAction.StartFromBeginning -> stringResource(R.string.content_menu_start_beginning)
+    is ContentMenuAction.React -> stringResource(action.reaction.menuLabel(target.reaction))
 }
 
-private fun tvContentMenuIcon(action: ContentMenuAction, inLibrary: Boolean): ImageVector = when (action) {
+private fun tvContentMenuIcon(action: ContentMenuAction, inLibrary: Boolean, current: Reaction?): ImageVector = when (action) {
     ContentMenuAction.ViewDetails -> LamphausIcons.InformationCircle
     ContentMenuAction.ToggleLibrary -> if (inLibrary) LamphausIcons.Check else LamphausIcons.Bookmark
     ContentMenuAction.MarkWatched -> LamphausIcons.Check
     ContentMenuAction.MarkUnwatched -> LamphausIcons.XMark
     ContentMenuAction.RemoveFromContinueWatching -> LamphausIcons.Trash
     ContentMenuAction.StartFromBeginning -> LamphausIcons.ArrowUturnLeft
+    is ContentMenuAction.React -> action.reaction.icon(selected = action.reaction == current)
 }
 
 /**
@@ -1017,6 +1036,9 @@ private fun TvSignedIn(
                 },
                 restoreFocusKey = detailRestoreKey,
                 onFocusRestored = { detailRestoreKey = null },
+                reaction = state.reactionTo(state.selectedDetail.preview),
+                onReact = { reaction: Reaction -> viewModel.react(state.selectedDetail.preview, reaction); Unit }
+                    .takeIf { state.canReact && state.selectedDetail.preview.type == MediaType.MOVIE },
                 onLibrary = {
                     val preview = state.selectedDetail.preview
                     if (state.library.any { it.mediaKey == preview.stableKey }) {
@@ -1088,6 +1110,7 @@ private fun TvSignedIn(
     // type differs.
     @Composable
     fun SignedInHome(catalogType: String?) {
+        RefreshForYou(state.forYou.status) { viewModel.refreshForYou() }
         TvHome(
             state = state,
             onMedia = openMedia,
@@ -1187,6 +1210,8 @@ private fun TvSignedIn(
 
                     TvDestination.DISCOVER -> TvDiscover(
                         browse = state.browse,
+                        forYou = state.forYou,
+                        onRefreshForYou = { force -> viewModel.refreshForYou(force) },
                         hasEnabledProviders = state.providers.any { it.enabled },
                         onPrepare = viewModel::prepareDiscover,
                         onBrowseType = viewModel::selectBrowseType,
@@ -1363,8 +1388,10 @@ private fun TvHome(
         enabled = state.fitsTonight && catalogType != "series",
         bedtimeMinutes = state.bedtimeMinutes,
     )
-    val visibleHomeSections = remember(sections, fitsTonight) {
-        listOfNotNull(fitsTonight) + sections.filter(CatalogSection::isRenderableHomeCatalogSection)
+    // SHR-PROD-20: movies only, so Home and Movies, never Series.
+    val picked = pickedForYouSection(state).takeIf { catalogType != "series" }
+    val visibleHomeSections = remember(sections, fitsTonight, picked) {
+        listOfNotNull(fitsTonight, picked) + sections.filter(CatalogSection::isRenderableHomeCatalogSection)
     }
     // TV-CNT-03 pins the focused row to the top, so the row above is always
     // fully off-screen and the row after next appears on every move. Keep
@@ -2068,8 +2095,10 @@ private fun TvCatalogRow(
     restoreMediaKey: String?,
     onFocusRestored: () -> Unit,
 ) {
-    val row = rememberTvRowFocus()
+    // A page built again for Back enters its row at the title that was opened (TV-NAV-07).
+    val row = rememberTvRowFocus(remember { section.items.indexOfFirst { it.stableKey == restoreMediaKey }.coerceAtLeast(0) })
     val retryFocus = Modifier.tvRetryHandsFocusTo(row, section.items.isNotEmpty())
+    TvRowKeepsFocus(row, remember(section.items) { section.items.map(MediaPreview::stableKey) })
     Column(verticalArrangement = Arrangement.spacedBy(TvLayoutTokens.sectionTitleSpacing)) {
         Text(
             text = section.title,
@@ -2308,12 +2337,15 @@ private const val DISCOVER_PREFETCH_ITEMS = 10
 
 /**
  * Discover is one scrolling page: a type and catalog strip, a genre strip, and
- * the poster grid for that selection. Choosing a chip filters in place, so
+ * the poster grid for that selection. "For you" leads the strip and swaps the
+ * grid for the viewer's own rows (SHR-PROD-20). Choosing a chip filters in place, so
  * focus never leaves the strip it was on (TV-NAV-05, TV-CNT-02).
  */
 @Composable
-private fun TvDiscover(
+internal fun TvDiscover(
     browse: CatalogBrowseState,
+    forYou: ForYouState,
+    onRefreshForYou: (force: Boolean) -> Unit,
     hasEnabledProviders: Boolean,
     onPrepare: () -> Unit,
     onBrowseType: (String) -> Unit,
@@ -2328,6 +2360,7 @@ private fun TvDiscover(
     onFocusRestored: () -> Unit,
 ) {
     LaunchedEffect(Unit) { onPrepare() }
+    RefreshForYou(forYou.status) { onRefreshForYou(false) }
     // Catalogs that need an input Discover cannot supply (Cinemeta's
     // calendar and last-videos feeds) are not browsable here.
     val targets = remember(browse.targets) { browse.targets.filter { it.unavailableReason == null } }
@@ -2352,7 +2385,22 @@ private fun TvDiscover(
     val items = result?.items.orEmpty()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
-    val typeRow = rememberTvRowFocus(types.indexOf(selectedType).coerceAtLeast(0))
+    // Decided once, so an answer arriving later never swaps the page under the viewer.
+    var forYouSelected by rememberSaveable { mutableStateOf(forYou.opensDiscover) }
+    val forYouOffered = forYou.status != ForYouStatus.UNAVAILABLE
+    val showForYou = forYouOffered && forYouSelected
+    val forYouRows = if (showForYou) forYouSections(forYou) else emptyList()
+    val firstType = if (forYouOffered) 1 else 0
+    val typeRow = rememberTvRowFocus(if (showForYou) 0 else firstType + types.indexOf(selectedType).coerceAtLeast(0))
+    // The title that was opened may be gone on return: watched, saved, or rated.
+    if (showForYou && restoreMediaKey != null && forYouRows.none { row -> row.items.any { it.stableKey == restoreMediaKey } }) {
+        LaunchedEffect(restoreMediaKey) {
+            // The strip is not composed while the page is scrolled down.
+            gridState.scrollToItem(0)
+            withFrameNanos { }
+            if (runCatching { initialFocusRequester.requestFocus() }.getOrDefault(false)) onFocusRestored()
+        }
+    }
     val genreRow = rememberTvRowFocus((genres.indexOf(browse.selectedGenre) + 1).coerceAtLeast(0))
 
     // Back from a scrolled grid returns to the filters first; the next Back
@@ -2367,7 +2415,7 @@ private fun TvDiscover(
     }
 
     // Pages arrive as the viewer nears the end; no Load more stop (SHR-PROD-02).
-    val currentResult by rememberUpdatedState(result)
+    val currentResult by rememberUpdatedState(result.takeUnless { showForYou })
     LaunchedEffect(gridState) {
         snapshotFlow {
             val info = gridState.layoutInfo
@@ -2406,15 +2454,31 @@ private fun TvDiscover(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (forYouOffered) {
+                        item(key = "for-you", contentType = "chip") {
+                            TvFilterChip(
+                                label = stringResource(R.string.for_you),
+                                selected = showForYou,
+                                onClick = { forYouSelected = true },
+                                modifier = (if (showForYou) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                    .tvRowItem(typeRow, 0),
+                            )
+                        }
+                    }
                     uniqueItemsIndexed(types, key = { _, type -> "type:$type" }, contentType = { _, _ -> "chip" }) { index, type ->
                         TvFilterChip(
                             label = catalogTypeLabel(type),
-                            selected = type == selectedType,
-                            onClick = { if (type != selectedType) onBrowseType(type) },
-                            modifier = (if (type == selectedType) Modifier.focusRequester(initialFocusRequester) else Modifier)
-                                .tvRowItem(typeRow, index),
+                            selected = !showForYou && type == selectedType,
+                            onClick = {
+                                forYouSelected = false
+                                if (type != selectedType) onBrowseType(type)
+                            },
+                            modifier = (if (!showForYou && type == selectedType) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                .tvRowItem(typeRow, firstType + index),
                         )
                     }
+                    // Catalogs and genres filter the add-ons, so they rest while For You shows.
+                    if (showForYou) return@LazyRow
                     item(key = "type-divider", contentType = "divider") {
                         Box(
                             Modifier
@@ -2428,11 +2492,11 @@ private fun TvDiscover(
                             label = if (multipleProviders) "${target.catalog.name} · ${target.providerName}" else target.catalog.name,
                             selected = target.id == selectedTarget?.id,
                             onClick = { if (target.id != selectedTarget?.id) onBrowseCatalog(target.id) },
-                            modifier = Modifier.tvRowItem(typeRow, types.size + index),
+                            modifier = Modifier.tvRowItem(typeRow, firstType + types.size + index),
                         )
                     }
                 }
-                if (genres.isNotEmpty()) {
+                if (genres.isNotEmpty() && !showForYou) {
                     LazyRow(
                         modifier = Modifier.tvRowFocus(genreRow),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2456,6 +2520,43 @@ private fun TvDiscover(
                     }
                 }
             }
+        }
+        if (showForYou) {
+            forYou.message()?.let { message ->
+                item(key = "for-you-message", span = fullSpan) {
+                    Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = stringResource(message),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        if (forYou.status == ForYouStatus.FAILED) {
+                            TvAction(
+                                label = stringResource(R.string.retry),
+                                icon = LamphausIcons.ArrowPath,
+                                onClick = { onRefreshForYou(true) },
+                            )
+                        }
+                    }
+                }
+            }
+            if (forYou.status == ForYouStatus.LOADING) {
+                items(10, key = { "for-you-skeleton-$it" }, contentType = { "skeleton" }) { TvPosterSkeleton() }
+            }
+            uniqueItems(forYouRows, key = CatalogSection::id, span = { GridItemSpan(maxLineSpan) }, contentType = { "row" }) { section ->
+                Box(Modifier.bleedHorizontally(TvLayoutTokens.screenHorizontalPadding)) {
+                    TvCatalogRow(
+                        section = section,
+                        onMedia = onMedia,
+                        onFocused = onFocused,
+                        onLoadMore = {},
+                        onRetry = {},
+                        restoreMediaKey = restoreMediaKey,
+                        onFocusRestored = onFocusRestored,
+                    )
+                }
+            }
+            return@LazyVerticalGrid
         }
         item(key = "discover-heading", span = fullSpan, contentType = "heading") {
             Column(Modifier.padding(top = 8.dp)) {
@@ -2528,6 +2629,13 @@ private fun TvDiscover(
             }
         }
     }
+}
+
+/** Lets a row that brings its own safe margins run through the page's, edge to edge. */
+private fun Modifier.bleedHorizontally(margin: Dp): Modifier = layout { measurable, constraints ->
+    val extra = margin.roundToPx() * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + extra, maxWidth = constraints.maxWidth + extra))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
 }
 
 @Composable
@@ -2909,6 +3017,9 @@ private fun TvDetailScreen(
     restoreFocusKey: String?,
     onFocusRestored: () -> Unit,
     onLibrary: () -> Unit,
+    reaction: Reaction?,
+    /** Movies on profiles with For You; null hides the reactions (SHR-PROD-20). */
+    onReact: ((Reaction) -> Unit)?,
     onEditArtwork: () -> Unit,
     onRetryEnrichment: () -> Unit,
     modifier: Modifier = Modifier,
@@ -3082,10 +3193,22 @@ private fun TvDetailScreen(
                             // A toggle, so the action stays reachable (TV-FOC-01, QA-07).
                             onClick = onLibrary,
                         )
+                        val reactions = if (onReact != null) Reaction.entries else emptyList()
+                        reactions.forEachIndexed { index, option ->
+                            val selected = option == reaction
+                            TvAction(
+                                label = stringResource(option.label),
+                                icon = option.icon(selected),
+                                modifier = Modifier
+                                    .tvRowItem(actionRow, 2 + index)
+                                    .semantics { this.selected = selected },
+                                onClick = { onReact?.invoke(option) },
+                            )
+                        }
                         TvAction(
                             label = stringResource(R.string.edit_artwork),
                             icon = LamphausIcons.Swatch,
-                            modifier = Modifier.tvRowItem(actionRow, 2),
+                            modifier = Modifier.tvRowItem(actionRow, 2 + reactions.size),
                             onClick = onEditArtwork,
                         )
                     }
@@ -4508,6 +4631,14 @@ private fun TvAppearanceSettings(state: AppUiState, viewModel: AppViewModel) {
                 description = stringResource(R.string.google_tv_home_setting_description),
                 checked = state.googleTvHome,
                 onCheckedChange = viewModel::setGoogleTvHome,
+            )
+        }
+        item {
+            TvSettingsToggleRow(
+                title = stringResource(R.string.picked_for_you_setting),
+                description = stringResource(R.string.picked_for_you_setting_description),
+                checked = state.pickedForYou,
+                onCheckedChange = viewModel::setPickedForYou,
             )
         }
         item {

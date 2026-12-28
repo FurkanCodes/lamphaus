@@ -15,8 +15,10 @@ import androidx.room.RoomDatabase
         MediaPlaybackSelectionEntity::class,
         SourcePlaybackSelectionEntity::class,
         AudioRouteSettingsEntity::class,
+        TitleReactionEntity::class,
+        RecommendationCacheEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class LamphausDatabase : RoomDatabase() {
@@ -132,6 +134,35 @@ abstract class LamphausDatabase : RoomDatabase() {
             }
         }
 
+        /** v7: title reactions (cloud-mirrored) and the device-only For You candidates. */
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `title_reactions` (
+                        `profileId` TEXT NOT NULL,
+                        `mediaKey` TEXT NOT NULL,
+                        `previewJson` TEXT NOT NULL,
+                        `reaction` TEXT NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`profileId`, `mediaKey`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `recommendation_cache` (
+                        `profileId` TEXT NOT NULL,
+                        `seedSignature` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `fetchedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`profileId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         /**
          * Complete non-destructive migration graph for production database builders and tests.
          * Keeping the registry beside the migrations prevents a schema version bump from being
@@ -143,6 +174,7 @@ abstract class LamphausDatabase : RoomDatabase() {
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
+            MIGRATION_6_7,
         )
     }
 }

@@ -23,6 +23,9 @@ import com.lamphaus.core.model.ProfilePlaybackPreferences
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProviderSubscription
 import com.lamphaus.core.model.StreamCandidate
+import com.lamphaus.core.model.ProfileKind
+import com.lamphaus.core.model.Reaction
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import com.lamphaus.core.model.Episode
 import com.lamphaus.core.model.CatalogQuery
@@ -118,6 +121,9 @@ data class ContentMenuTarget(
     val episode: Episode? = null,
     /** Distinguishes row-specific actions without coupling the shared model to either renderer. */
     val origin: ContentMenuOrigin = ContentMenuOrigin.POSTER,
+    /** The menu offers reactions (SHR-PROD-20); set when it opens, for profiles that have For You. */
+    val canReact: Boolean = false,
+    val reaction: Reaction? = null,
 )
 
 enum class ContentMenuOrigin {
@@ -134,6 +140,9 @@ sealed interface ContentMenuAction {
     data object MarkUnwatched : ContentMenuAction
     data object RemoveFromContinueWatching : ContentMenuAction
     data object StartFromBeginning : ContentMenuAction
+
+    /** Sets the reaction, or clears it when it is already the title's. */
+    data class React(val reaction: Reaction) : ContentMenuAction
 }
 
 data class ContentMenuState(
@@ -168,6 +177,7 @@ fun ContentMenuTarget.menuActions(): List<ContentMenuAction> = buildList {
             if (progress != null) add(ContentMenuAction.StartFromBeginning)
         }
     }
+    if (canReact && media.type == MediaType.MOVIE) Reaction.entries.forEach { add(ContentMenuAction.React(it)) }
 }
 
 data class HomeCatalogBatchState(
@@ -346,6 +356,9 @@ data class AppUiState(
     val searchSections: List<CatalogSection> = emptyList(),
     val browse: CatalogBrowseState = CatalogBrowseState(),
     val library: List<LibraryEntry> = emptyList(),
+    /** The active profile's reactions, newest first (SHR-PROD-20). */
+    val reactions: List<TitleReaction> = emptyList(),
+    val forYou: ForYouState = ForYouState(),
     val progress: List<WatchProgress> = emptyList(),
     val selectedDetail: MediaDetail? = null,
     val artworkOverrides: List<ArtworkOverride> = emptyList(),
@@ -383,6 +396,8 @@ data class AppUiState(
     val seriesRecap: Boolean = true,
     /** Device-local: Home's "Fits tonight" row and season time left (SHR-PROD-14). */
     val fitsTonight: Boolean = true,
+    /** Home shows one For You row (SHR-PROD-20). */
+    val pickedForYou: Boolean = true,
     /** Device-local "Ends before" time, in minutes after midnight. */
     val bedtimeMinutes: Int = DEFAULT_BEDTIME_MINUTES,
     /** Device-local: Continue watching on the Google TV home screen (TV-HOME-01). */
@@ -426,6 +441,12 @@ data class AppUiState(
     val integrationsFailed: Boolean = false,
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
+
+    /** Child profiles have no For You, so reactions would do nothing there (SHR-PROD-20). */
+    val canReact: Boolean get() = activeProfile?.kind == ProfileKind.ADULT
+
+    fun reactionTo(media: MediaPreview): Reaction? = reactions.firstOrNull { it.mediaKey == media.stableKey }?.reaction
+
     val allMedia: List<MediaPreview>
         get() = sections.flatMap(CatalogSection::items).distinctBy(MediaPreview::stableKey)
 
@@ -455,6 +476,7 @@ data class AppUiState(
         sourceFit = sourceFit,
         seriesRecap = seriesRecap,
         fitsTonight = fitsTonight,
+        pickedForYou = pickedForYou,
         bedtimeMinutes = bedtimeMinutes,
         googleTvHome = googleTvHome,
         engagement = engagement,

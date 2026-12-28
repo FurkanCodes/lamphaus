@@ -10,6 +10,7 @@ import com.lamphaus.core.model.ArtworkProviderStatus
 import com.lamphaus.core.model.LibraryEntry
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProviderSubscription
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import kotlinx.coroutines.flow.Flow
 
@@ -42,6 +43,8 @@ interface CloudSyncGateway {
     suspend fun saveProfile(userId: String, profile: Profile): Result<Unit>
     suspend fun saveLibrary(userId: String, entry: LibraryEntry): Result<Unit>
     suspend fun deleteLibraryEntry(userId: String, profileId: String, mediaKey: String): Result<Unit>
+    suspend fun saveReaction(userId: String, reaction: TitleReaction): Result<Unit>
+    suspend fun deleteReaction(userId: String, profileId: String, mediaKey: String): Result<Unit>
     suspend fun saveProgress(userId: String, progress: WatchProgress): Result<Unit>
     suspend fun deleteProgress(userId: String, profileId: String, videoId: String): Result<Unit>
     suspend fun saveSettings(userId: String, settings: SyncedSettings): Result<Unit>

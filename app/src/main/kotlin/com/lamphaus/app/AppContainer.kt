@@ -231,6 +231,11 @@ class AppContainer(context: Context) {
     )
     val cloudSyncGateway: CloudSyncGateway = artworkStorageModeGateway
 
+    val reactionRepository = com.lamphaus.core.data.repository.ReactionRepository(libraryRepository, cloudSyncGateway)
+
+    /** A localized message for state holders, which hold no Context (SHR-ARC-07, SHR-PROD-07). */
+    fun text(@androidx.annotation.StringRes id: Int): String = applicationContext.getString(id)
+
     /** Push-to-pull account sync; application-scoped so a push can sync with no screen open. */
     val accountSync = AccountSync(
         gateway = cloudSyncGateway,
@@ -271,6 +276,12 @@ class AppContainer(context: Context) {
     /** A cast member's other titles (MOB-SRCH-01); lookups need the cloud's TMDB access. */
     val personCreditsRepository = com.lamphaus.core.data.repository.PersonCreditsRepository(
         remote = supabase?.let { com.lamphaus.core.data.cloud.SupabasePersonCreditsRemoteDataSource(it, enrichmentJson) },
+    )
+    /** For You's candidate movies (SHR-PROD-20); lookups need the cloud's TMDB access. */
+    val recommendationRepository = com.lamphaus.core.data.repository.RecommendationRepository(
+        dao = database.dao(),
+        remote = supabase?.let { com.lamphaus.core.data.cloud.SupabaseRecommendationRemoteDataSource(it, enrichmentJson) },
+        json = enrichmentJson,
     )
     val playbackPreferencesRepository: PlaybackPreferencesRepository =
         DefaultPlaybackPreferencesRepository(database.dao())

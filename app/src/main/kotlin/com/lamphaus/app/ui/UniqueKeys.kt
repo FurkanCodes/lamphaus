@@ -2,6 +2,8 @@ package com.lamphaus.app.ui
 
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.runtime.Composable
@@ -59,6 +61,7 @@ internal inline fun <T> LazyListScope.uniqueItemsIndexed(
 internal inline fun <T> LazyGridScope.uniqueItems(
     items: List<T>,
     noinline key: (item: T) -> Any,
+    noinline span: (LazyGridItemSpanScope.(item: T) -> GridItemSpan)? = null,
     noinline contentType: (item: T) -> Any? = { null },
     crossinline itemContent: @Composable LazyGridItemScope.(item: T) -> Unit,
 ) {
@@ -66,6 +69,7 @@ internal inline fun <T> LazyGridScope.uniqueItems(
     items(
         count = items.size,
         key = { index -> keys[index] },
+        span = span?.let { of -> { index -> of(items[index]) } },
         contentType = { index -> contentType(items[index]) },
     ) { index -> itemContent(items[index]) }
 }

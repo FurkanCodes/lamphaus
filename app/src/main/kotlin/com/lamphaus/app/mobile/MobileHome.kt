@@ -1,5 +1,6 @@
 package com.lamphaus.app.mobile
 
+import com.lamphaus.app.ui.pickedForYouSection
 import com.lamphaus.app.ui.icons.LamphausIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -186,7 +187,8 @@ internal fun MobileHomeScreen(
         enabled = state.fitsTonight,
         bedtimeMinutes = state.bedtimeMinutes,
     )
-    val homeRows = remember(state.sections, fitsTonight) { listOfNotNull(fitsTonight) + state.sections }
+    val picked = pickedForYouSection(state)
+    val homeRows = remember(state.sections, fitsTonight, picked) { listOfNotNull(fitsTonight, picked) + state.sections }
     val listState = rememberLazyListState()
     LaunchedEffect(
         listState,

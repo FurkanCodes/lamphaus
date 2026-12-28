@@ -3,6 +3,7 @@ package com.lamphaus.core.data.repository
 import com.lamphaus.core.data.cloud.CloudCollection
 import com.lamphaus.core.data.cloud.CloudDeletion
 import com.lamphaus.core.model.LibraryEntry
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import kotlinx.coroutines.flow.first
 
@@ -37,6 +38,24 @@ suspend fun LibraryRepository.reconcileLibrary(profileId: String, cloud: List<Li
     replaceCloudSyncKeys(profileId, CloudSyncCollection.LIBRARY, cloudMediaKeys)
 }
 
+suspend fun LibraryRepository.reconcileReactions(profileId: String, cloud: List<TitleReaction>) {
+    val cloudMediaKeys = cloud.map(TitleReaction::mediaKey).toSet()
+    val remotelyDeleted = cloudSyncKeys(profileId, CloudSyncCollection.REACTION) - cloudMediaKeys
+    remotelyDeleted.forEach { removeReaction(profileId, it) }
+    saveNewerReactions(profileId, cloud)
+    replaceCloudSyncKeys(profileId, CloudSyncCollection.REACTION, cloudMediaKeys)
+}
+
+/** A reaction changed here moments ago outranks an older cloud copy whose replacement is still uploading. */
+private suspend fun LibraryRepository.saveNewerReactions(profileId: String, cloud: List<TitleReaction>) {
+    if (cloud.isEmpty()) return
+    val local = reactions(profileId).first().associateBy(TitleReaction::mediaKey)
+    cloud.forEach { row ->
+        val mine = local[row.mediaKey]
+        if (mine == null || row.updatedAtEpochMillis >= mine.updatedAtEpochMillis) saveReaction(row)
+    }
+}
+
 /**
  * Applies an incremental pull: only rows another device changed, plus the
  * rows it removed. Removals go first because a row that is still live is
@@ -50,7 +69,19 @@ suspend fun LibraryRepository.applyCloudDelta(
     library: List<LibraryEntry>,
     progress: List<WatchProgress>,
     deletions: List<CloudDeletion>,
+    reactions: List<TitleReaction> = emptyList(),
 ) {
+    val removedReactions = deletions.filter { it.collection == CloudCollection.REACTION }
+    removedReactions.forEach { removeReaction(it.profileId, it.key) }
+    (removedReactions.map(CloudDeletion::profileId) + reactions.map(TitleReaction::profileId)).toSet().forEach { profileId ->
+        val changed = reactions.filter { it.profileId == profileId }
+        saveNewerReactions(profileId, changed)
+        val keys = cloudSyncKeys(profileId, CloudSyncCollection.REACTION) -
+            removedReactions.filter { it.profileId == profileId }.map(CloudDeletion::key).toSet() +
+            changed.map(TitleReaction::mediaKey)
+        replaceCloudSyncKeys(profileId, CloudSyncCollection.REACTION, keys)
+    }
+
     val removedLibrary = deletions.filter { it.collection == CloudCollection.LIBRARY }
     val removedProgress = deletions.filter { it.collection == CloudCollection.PROGRESS }
     removedLibrary.forEach { removeLibrary(it.profileId, it.key) }

@@ -70,6 +70,7 @@ data class UserSettings(
     val seriesRecap: Boolean = true,
     /** Device-local: Home's "Fits tonight" row and season time left (SHR-PROD-14). */
     val fitsTonight: Boolean = true,
+    val pickedForYou: Boolean = true,
     /** Device-local "Ends before" time for Fits tonight, in minutes after midnight; null is the default. */
     val bedtimeMinutes: Int? = null,
     /** Device-local: Continue watching on the Google TV home screen (TV-HOME-01). */
@@ -146,6 +147,7 @@ class UserPreferences(private val context: Context) {
             sourceFit = values[SOURCE_FIT] ?: true,
             seriesRecap = values[SERIES_RECAP] ?: true,
             fitsTonight = values[FITS_TONIGHT] ?: true,
+            pickedForYou = values[PICKED_FOR_YOU] ?: true,
             bedtimeMinutes = values[BEDTIME_MINUTES],
             googleTvHome = values[GOOGLE_TV_HOME] ?: true,
             upNextDismissed = values[UP_NEXT_DISMISSED].orEmpty(),
@@ -398,6 +400,13 @@ class UserPreferences(private val context: Context) {
     }
 
     /** Device-local; deliberately does not touch the synced-settings timestamp. */
+    suspend fun setPickedForYou(enabled: Boolean) {
+        context.dataStore.edit {
+            it[PICKED_FOR_YOU] = enabled
+        }
+    }
+
+    /** Device-local; deliberately does not touch the synced-settings timestamp. */
     /** Device-local; deliberately does not touch the synced-settings timestamp. */
     suspend fun setGoogleTvHome(enabled: Boolean) {
         context.dataStore.edit {
@@ -625,7 +634,9 @@ class UserPreferences(private val context: Context) {
         val TV_IDLE_AMBIENT_MINUTES = intPreferencesKey("tv_idle_ambient_minutes")
         val ACTIVE_PROFILE = stringPreferencesKey("active_profile")
         val PAIRING_DEVICE_ID = stringPreferencesKey("pairing_device_id")
-        val SYNC_CURSOR = stringPreferencesKey("sync_cursor")
+        // v2: a device that already pulled past other devices' reactions downloads
+        // the whole account once when it first runs a version that reads them.
+        val SYNC_CURSOR = stringPreferencesKey("sync_cursor_v2")
         val PROVIDERS_CHANGED_AT = stringPreferencesKey("providers_changed_at")
         val PROVIDERS_FETCHED_AT = stringPreferencesKey("providers_fetched_at")
         val ARTWORK_STATUSES = stringPreferencesKey("artwork_statuses")
@@ -646,6 +657,7 @@ class UserPreferences(private val context: Context) {
         val SOURCE_FIT = booleanPreferencesKey("source_fit")
         val SERIES_RECAP = booleanPreferencesKey("series_recap")
         val FITS_TONIGHT = booleanPreferencesKey("fits_tonight")
+        val PICKED_FOR_YOU = booleanPreferencesKey("picked_for_you")
         val GOOGLE_TV_HOME = booleanPreferencesKey("google_tv_home")
         val BEDTIME_MINUTES = intPreferencesKey("bedtime_minutes")
         val UP_NEXT_DISMISSED = stringSetPreferencesKey("up_next_dismissed")

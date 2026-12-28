@@ -261,8 +261,10 @@ internal fun TvSpotlightRow(
     // are on their way before the row takes focus.
     val firstItem = section.items.firstOrNull()
     LaunchedEffect(firstItem?.stableKey) { firstItem?.let(warmArtwork) }
-    val row = rememberTvRowFocus()
+    // A page built again for Back enters its row at the title that was opened (TV-NAV-07).
+    val row = rememberTvRowFocus(remember { section.items.indexOfFirst { it.stableKey == restoreMediaKey }.coerceAtLeast(0) })
     val retryFocus = Modifier.tvRetryHandsFocusTo(row, section.items.isNotEmpty())
+    TvRowKeepsFocus(row, remember(section.items) { section.items.map(MediaPreview::stableKey) })
     TvSpotlightRowFrame(
         title = section.title,
         subtitle = section.providerName,

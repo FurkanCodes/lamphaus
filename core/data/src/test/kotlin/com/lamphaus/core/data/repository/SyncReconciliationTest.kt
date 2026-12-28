@@ -7,6 +7,8 @@ import com.lamphaus.core.model.MediaPreview
 import com.lamphaus.core.model.MediaType
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProviderSubscription
+import com.lamphaus.core.model.Reaction
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -128,6 +130,42 @@ class SyncReconciliationTest {
         assertEquals(listOf("movie:poster"), repository.libraryRows.map { it.mediaKey })
     }
 
+    @Test
+    fun `SHR-PROD-20 a full pull adds and removes reactions but keeps ones not uploaded yet`() = runTest {
+        val repository = FakeLibraryRepository().apply {
+            saveReaction(reaction("local-only", Reaction.LOVED))
+            saveReaction(reaction("cleared-elsewhere", Reaction.LOVED))
+            replaceCloudSyncKeys(PROFILE_ID, CloudSyncCollection.REACTION, setOf("movie:cleared-elsewhere"))
+        }
+
+        repository.reconcileReactions(PROFILE_ID, listOf(reaction("cloud", Reaction.NOT_FOR_ME)))
+
+        assertEquals(setOf("movie:local-only", "movie:cloud"), repository.reactionRows.map { it.mediaKey }.toSet())
+    }
+
+    @Test
+    fun `SHR-PROD-20 an incremental pull clears reactions and never overwrites a newer local one`() = runTest {
+        val repository = FakeLibraryRepository().apply {
+            saveReaction(reaction("changed-here", Reaction.NOT_FOR_ME, at = 20))
+            saveReaction(reaction("cleared", Reaction.LOVED))
+        }
+
+        repository.applyCloudDelta(
+            library = emptyList(),
+            progress = emptyList(),
+            deletions = listOf(CloudDeletion(CloudCollection.REACTION, PROFILE_ID, "movie:cleared")),
+            reactions = listOf(reaction("changed-here", Reaction.LOVED, at = 10)),
+        )
+
+        assertEquals(Reaction.NOT_FOR_ME, repository.reactionRows.single().reaction)
+        assertEquals(setOf("movie:changed-here"), repository.cloudSyncKeys(PROFILE_ID, CloudSyncCollection.REACTION))
+    }
+
+    private fun reaction(id: String, reaction: Reaction, at: Long = 1): TitleReaction {
+        val media = MediaPreview(id, MediaType.MOVIE, "movie", id)
+        return TitleReaction(PROFILE_ID, media.stableKey, media, reaction, at)
+    }
+
     private fun entry(id: String): LibraryEntry {
         val media = MediaPreview(id, MediaType.MOVIE, "movie", id)
         return LibraryEntry(PROFILE_ID, media.stableKey, media, 1, 1)
@@ -158,6 +196,15 @@ class SyncReconciliationTest {
         }
         override suspend fun removeLibrary(profileId: String, mediaKey: String) {
             libraryRows.removeAll { it.profileId == profileId && it.mediaKey == mediaKey }
+        }
+        val reactionRows = mutableListOf<TitleReaction>()
+        override fun reactions(profileId: String): Flow<List<TitleReaction>> = flowOf(reactionRows.toList())
+        override suspend fun saveReaction(reaction: TitleReaction) {
+            removeReaction(reaction.profileId, reaction.mediaKey)
+            reactionRows += reaction
+        }
+        override suspend fun removeReaction(profileId: String, mediaKey: String) {
+            reactionRows.removeAll { it.profileId == profileId && it.mediaKey == mediaKey }
         }
         override fun progress(profileId: String): Flow<List<WatchProgress>> = flowOf(progressRows.toList())
         override suspend fun progressEntry(profileId: String, videoId: String): WatchProgress? =

@@ -47,6 +47,20 @@ data class LibraryEntry(
     val updatedAtEpochMillis: Long,
 )
 
+/** What a viewer thought of a movie (SHR-PROD-20); having seen it is watch progress, not a reaction. */
+@Serializable
+enum class Reaction { LOVED, NOT_FOR_ME }
+
+/** One profile's reaction to one title. It never changes watch progress or the Library. */
+@Serializable
+data class TitleReaction(
+    val profileId: String,
+    val mediaKey: String,
+    val preview: MediaPreview,
+    val reaction: Reaction,
+    val updatedAtEpochMillis: Long,
+)
+
 @Serializable
 data class WatchProgress(
     val profileId: String,

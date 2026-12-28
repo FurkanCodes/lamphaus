@@ -52,6 +52,9 @@ import com.lamphaus.core.model.NextEpisodeSourcePolicy
 import com.lamphaus.core.model.AutoPlayPolicy
 import com.lamphaus.core.model.closenessLabel
 import com.lamphaus.core.model.PlaybackSegment
+import com.lamphaus.core.model.MediaType
+import com.lamphaus.core.model.ProfileKind
+import com.lamphaus.core.model.Reaction
 import com.lamphaus.core.model.PlaybackRequest
 import com.lamphaus.core.model.PlaybackSettings
 import com.lamphaus.core.model.PlaybackSource
@@ -129,6 +132,10 @@ class PlayerActivity : ComponentActivity() {
     /** The end-of-playback screen (Up next, Still watching?, Finished); null while none is shown. */
     private val endPromptState = mutableStateOf<PlayerEndPrompt?>(null)
     private var endPromptJob: Job? = null
+
+    /** The finished movie's reaction, and whether this profile can react (SHR-PROD-20). */
+    private val reactionState = mutableStateOf<Reaction?>(null)
+    private val canReactState = mutableStateOf(false)
     private val episodeSwitchState = mutableStateOf<EpisodeSwitchState?>(null)
     private var episodeSwitchJob: Job? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -356,6 +363,7 @@ class PlayerActivity : ComponentActivity() {
                 return@setContent
             }
             requestState.value?.let { currentRequest ->
+                androidx.compose.runtime.LaunchedEffect(currentRequest.videoId) { loadReaction() }
                 androidx.compose.runtime.CompositionLocalProvider(LocalSeekPreviews provides seekPreviews) {
                 PlaybackScreen(
                     request = currentRequest,
@@ -372,6 +380,8 @@ class PlayerActivity : ComponentActivity() {
                     onStillWatchingContinue = ::continueWatching,
                     onStillWatchingStop = ::stopWatching,
                     onWatchAgain = ::watchAgain,
+                    reaction = reactionState.value,
+                    onReact = ::react.takeIf { canReactState.value },
                     onUpNextYes = ::acceptUpNext,
                     onUpNextNo = ::declineUpNext,
                     episodeSwitch = episodeSwitchState.value,
@@ -783,10 +793,12 @@ class PlayerActivity : ComponentActivity() {
         // A movie, the last episode there is, or a next episode still to air:
         // say so and offer Watch again or Close instead of a frozen last frame.
         if (next == null || !next.hasAired()) {
+            loadReaction()
             showEndPrompt { secondsLeft -> PlayerEndPrompt.Finished(secondsLeft) }
             return
         }
         if (!settings.nextEpisodeEnabled || nextEpisodeDismissedVideoId.value == current.videoId) {
+            loadReaction()
             showEndPrompt { secondsLeft -> PlayerEndPrompt.Finished(secondsLeft) }
             return
         }
@@ -867,6 +879,33 @@ class PlayerActivity : ComponentActivity() {
     private fun stopWatching() {
         clearEndPrompt()
         closePlayer("still watching stopped")
+    }
+
+    /** Reads the reaction for the credits and the Finished screen; movies on adult profiles only (SHR-PROD-20). */
+    private fun loadReaction() {
+        val media = request?.preview?.takeIf { it.type == MediaType.MOVIE }
+        canReactState.value = false
+        if (media == null) return
+        lifecycleScope.launch {
+            val profileId = activePlaybackProfileId() ?: return@launch
+            val profile = container.libraryRepository.profiles().first().firstOrNull { it.id == profileId }
+            if (profile?.kind != ProfileKind.ADULT) return@launch
+            reactionState.value = container.reactionRepository.reactions(profileId).first()
+                .firstOrNull { it.mediaKey == media.stableKey }?.reaction
+            canReactState.value = true
+        }
+    }
+
+    /** Credits and Finished screen: reacting answers in place and leaves the screen open (PLY-AUTO-01). */
+    private fun react(reaction: Reaction) {
+        val media = request?.preview ?: return
+        reactionState.value = reaction.takeIf { it != reactionState.value }
+        // Outlives the player: the viewer often closes right after.
+        container.applicationScope.launch {
+            val profileId = activePlaybackProfileId() ?: return@launch
+            val userId = (container.accountGateway.state.value as? AccountState.SignedIn)?.userId
+            container.reactionRepository.toggle(profileId, userId, media, reaction)
+        }
     }
 
     /** Finished screen: the same title again from the start, in this session. */

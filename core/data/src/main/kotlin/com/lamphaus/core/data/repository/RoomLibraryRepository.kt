@@ -4,6 +4,7 @@ import com.lamphaus.core.data.local.LamphausDao
 import com.lamphaus.core.data.local.LibraryEntity
 import com.lamphaus.core.data.local.ProfileEntity
 import com.lamphaus.core.data.local.ProviderEntity
+import com.lamphaus.core.data.local.TitleReactionEntity
 import com.lamphaus.core.data.local.WatchProgressEntity
 import com.lamphaus.core.data.perf.PerfTrace
 import com.lamphaus.core.data.security.StringCipher
@@ -12,6 +13,8 @@ import com.lamphaus.core.model.MediaPreview
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProfileKind
 import com.lamphaus.core.model.ProviderSubscription
+import com.lamphaus.core.model.Reaction
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -138,6 +141,34 @@ class RoomLibraryRepository(
 
     override suspend fun removeLibrary(profileId: String, mediaKey: String) = dao.removeLibrary(profileId, mediaKey)
 
+    override fun reactions(profileId: String): Flow<List<TitleReaction>> = dao.observeReactions(profileId)
+        .map { rows ->
+            rows.mapNotNull { row ->
+                TitleReaction(
+                    profileId = row.profileId,
+                    mediaKey = row.mediaKey,
+                    preview = decodePreview(row.previewJson) ?: return@mapNotNull null,
+                    reaction = Reaction.entries.firstOrNull { it.name == row.reaction } ?: return@mapNotNull null,
+                    updatedAtEpochMillis = row.updatedAtEpochMillis,
+                )
+            }
+        }
+        .flowOn(cpuDispatcher)
+
+    override suspend fun saveReaction(reaction: TitleReaction) = withContext(cpuDispatcher) {
+        dao.upsertReaction(
+            TitleReactionEntity(
+                profileId = reaction.profileId,
+                mediaKey = reaction.mediaKey,
+                previewJson = encodePreview(reaction.preview),
+                reaction = reaction.reaction.name,
+                updatedAtEpochMillis = reaction.updatedAtEpochMillis,
+            ),
+        )
+    }
+
+    override suspend fun removeReaction(profileId: String, mediaKey: String) = dao.removeReaction(profileId, mediaKey)
+
     override fun progress(profileId: String): Flow<List<WatchProgress>> = dao.observeProgress(profileId)
         .map { rows -> rows.map { it.toModel() } }
         .flowOn(cpuDispatcher)
@@ -173,6 +204,8 @@ class RoomLibraryRepository(
     override suspend fun clearLocalAccountData() {
         dao.clearProgress()
         dao.clearLibrary()
+        dao.clearReactions()
+        dao.clearRecommendationCache()
         dao.clearAllCloudSyncKeys()
         dao.clearProviders()
         dao.clearProfiles()

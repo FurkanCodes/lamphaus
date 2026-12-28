@@ -11,6 +11,7 @@ import com.lamphaus.core.model.ProfilePlaybackPreferences
 import com.lamphaus.core.model.MediaType
 import com.lamphaus.core.model.ProviderSubscription
 import com.lamphaus.core.model.Profile
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -25,6 +26,8 @@ class LocalCloudSyncGateway : CloudSyncGateway {
     override suspend fun saveLibrary(userId: String, entry: LibraryEntry) = Result.success(Unit)
     override suspend fun deleteLibraryEntry(userId: String, profileId: String, mediaKey: String) =
         Result.success(Unit)
+    override suspend fun saveReaction(userId: String, reaction: TitleReaction) = Result.success(Unit)
+    override suspend fun deleteReaction(userId: String, profileId: String, mediaKey: String) = Result.success(Unit)
     override suspend fun saveProgress(userId: String, progress: WatchProgress) = Result.success(Unit)
     override suspend fun deleteProgress(userId: String, profileId: String, videoId: String) =
         Result.success(Unit)

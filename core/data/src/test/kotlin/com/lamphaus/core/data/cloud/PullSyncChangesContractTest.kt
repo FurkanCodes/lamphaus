@@ -1,5 +1,6 @@
 package com.lamphaus.core.data.cloud
 
+import com.lamphaus.core.model.Reaction
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +40,7 @@ class PullSyncChangesContractTest {
             changes.deletions,
         )
         assertFalse(changes.providersChanged)
+        assertEquals(listOf(Reaction.LOVED), changes.reactions.map { it.reaction })
     }
 
     @Test
@@ -87,6 +89,12 @@ class PullSyncChangesContractTest {
                             "position_millis": 9000, "duration_millis": 20000, "completed": false,
                             "updated_at_epoch_millis": 9, "preview": null, "episode_label": "S1 E2"}],
               "settings": {"user_id": "$USER", "payload": {}, "updated_at_epoch_millis": 1234},
+              "reactions": [
+                {"user_id": "$USER", "profile_id": "$PROFILE", "media_key": "movie:tt3", "reaction": "LOVED",
+                 "preview": {"id": "tt3", "type": "movie", "rawType": "movie", "name": "Three"}, "updated_at_epoch_millis": 6},
+                {"user_id": "$USER", "profile_id": "$PROFILE", "media_key": "movie:tt4", "reaction": "SOMETHING_NEWER",
+                 "preview": {"id": "tt4", "type": "movie", "rawType": "movie", "name": "Four"}, "updated_at_epoch_millis": 6}
+              ],
               "overrides_complete": false,
               "overrides": [{"profile_id": "$PROFILE", "media_key": "movie:tt1", "poster_path": "/p.jpg",
                              "poster_provider": "tmdb", "backdrop_path": null, "logo_path": null,

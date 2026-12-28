@@ -18,9 +18,12 @@ import com.lamphaus.core.model.MediaType
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProfileKind
 import com.lamphaus.core.model.ProviderSubscription
+import com.lamphaus.core.model.Reaction
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -87,6 +90,20 @@ class AccountSyncTest {
         assertEquals(setOf("movie:b", "movie:c"), library.libraryRows.map { it.mediaKey }.toSet())
         assertEquals(9L, cursors.values[USER])
         assertEquals(true to pulledSettings, settings.applied.last())
+    }
+
+    @Test
+    fun `SHR-PROD-20 reactions made, changed, and cleared on another device arrive here`() = runTest {
+        gateway.responses += changes(cursor = 5, full = true, profiles = listOf(profile()))
+            .copy(reactions = listOf(reaction("a", Reaction.LOVED, 1), reaction("b", Reaction.LOVED, 1)))
+        sync.pull(USER, AccountSync.Reason.SIGN_IN)
+        assertEquals(setOf("movie:a", "movie:b"), library.reactionRows.value.map { it.mediaKey }.toSet())
+
+        gateway.responses += changes(cursor = 6, deletions = listOf(CloudDeletion(CloudCollection.REACTION, PROFILE, "movie:a")))
+            .copy(reactions = listOf(reaction("b", Reaction.NOT_FOR_ME, 2)))
+        sync.pull(USER, AccountSync.Reason.SIGNAL)
+
+        assertEquals(listOf("movie:b" to Reaction.NOT_FOR_ME), library.reactionRows.value.map { it.mediaKey to it.reaction })
     }
 
     @Test
@@ -281,6 +298,9 @@ class AccountSyncTest {
         updatedAtEpochMillis = 1,
     )
 
+    private fun reaction(id: String, reaction: Reaction, at: Long) =
+        TitleReaction(PROFILE, "movie:$id", MediaPreview(id, MediaType.MOVIE, "movie", id), reaction, at)
+
     private class FakeGateway : CloudSyncGateway by LocalCloudSyncGateway() {
         val responses = ArrayDeque<CloudChanges>()
         val requests = mutableListOf<Pair<Long, Boolean>>()
@@ -370,6 +390,15 @@ class AccountSyncTest {
         }
         override suspend fun removeLibrary(profileId: String, mediaKey: String) {
             libraryRows.removeAll { it.profileId == profileId && it.mediaKey == mediaKey }
+        }
+        val reactionRows = MutableStateFlow<List<TitleReaction>>(emptyList())
+        override fun reactions(profileId: String): Flow<List<TitleReaction>> = reactionRows
+        override suspend fun saveReaction(reaction: TitleReaction) {
+            removeReaction(reaction.profileId, reaction.mediaKey)
+            reactionRows.value += reaction
+        }
+        override suspend fun removeReaction(profileId: String, mediaKey: String) {
+            reactionRows.value = reactionRows.value.filterNot { it.profileId == profileId && it.mediaKey == mediaKey }
         }
         override fun progress(profileId: String): Flow<List<WatchProgress>> =
             flowOf(progressRows.filter { it.profileId == profileId })

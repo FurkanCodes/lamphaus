@@ -42,6 +42,31 @@ data class LibraryEntity(
     val updatedAtEpochMillis: Long,
 )
 
+/** A profile's reaction to a movie (SHR-PROD-20), mirrored to the cloud `title_reactions` row. */
+@Entity(
+    tableName = "title_reactions",
+    primaryKeys = ["profileId", "mediaKey"],
+)
+data class TitleReactionEntity(
+    val profileId: String,
+    val mediaKey: String,
+    val previewJson: String,
+    val reaction: String,
+    val updatedAtEpochMillis: Long,
+)
+
+/**
+ * The last recommendation candidates fetched for a profile and the seeds
+ * they answer, so For You opens offline and rarely asks again. Never synced.
+ */
+@Entity(tableName = "recommendation_cache")
+data class RecommendationCacheEntity(
+    @PrimaryKey val profileId: String,
+    val seedSignature: String,
+    val payloadJson: String,
+    val fetchedAtEpochMillis: Long,
+)
+
 @Entity(
     tableName = "watch_progress",
     primaryKeys = ["profileId", "videoId"],

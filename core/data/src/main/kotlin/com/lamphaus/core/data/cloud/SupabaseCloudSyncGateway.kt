@@ -17,6 +17,8 @@ import com.lamphaus.core.model.MediaType
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProfileKind
 import com.lamphaus.core.model.ProviderSubscription
+import com.lamphaus.core.model.Reaction
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.functions.functions
@@ -128,6 +130,27 @@ class SupabaseCloudSyncGateway(
         sessionRecovery.withAuthRetry {
             supabase.from(TABLE_LIBRARY)
                 .upsert(listOf(LibraryEntryRow.of(userId, entry, json))) { onConflict = "profile_id,media_key" }
+        }
+    }
+    override suspend fun saveReaction(userId: String, reaction: TitleReaction): Result<Unit> = runCatching {
+        sessionRecovery.withAuthRetry {
+            supabase.from(TABLE_REACTIONS)
+                .upsert(listOf(TitleReactionRow.of(userId, reaction, json))) { onConflict = "profile_id,media_key" }
+        }
+    }
+    override suspend fun deleteReaction(
+        userId: String,
+        profileId: String,
+        mediaKey: String,
+    ): Result<Unit> = runCatching {
+        sessionRecovery.withAuthRetry {
+            supabase.from(TABLE_REACTIONS).delete {
+                filter {
+                    eq("user_id", userId)
+                    eq("profile_id", profileId)
+                    eq("media_key", mediaKey)
+                }
+            }
         }
     }
     override suspend fun saveProgress(userId: String, progress: WatchProgress): Result<Unit> = runCatching {
@@ -423,6 +446,7 @@ class SupabaseCloudSyncGateway(
         @SerialName("deleted") val deleted: List<DeletionRow> = emptyList(),
         // A server without the field cannot say, so the device fetches as before.
         @SerialName("providers_changed") val providersChanged: Boolean = true,
+        @SerialName("reactions") val reactions: List<TitleReactionRow> = emptyList(),
     )
 
     @Serializable
@@ -494,6 +518,36 @@ class SupabaseCloudSyncGateway(
                 preview = json.encodeToJsonElement(entry.preview),
                 addedAtEpochMillis = entry.addedAtEpochMillis,
                 updatedAtEpochMillis = entry.updatedAtEpochMillis,
+            )
+        }
+    }
+
+    @Serializable
+    private data class TitleReactionRow(
+        @SerialName("user_id") val userId: String,
+        @SerialName("profile_id") val profileId: String,
+        @SerialName("media_key") val mediaKey: String,
+        @SerialName("preview") val preview: JsonElement,
+        @SerialName("reaction") val reaction: String,
+        @SerialName("updated_at_epoch_millis") val updatedAtEpochMillis: Long,
+    ) {
+        /** Null for a reaction a newer app version added. */
+        fun toModel(json: Json): TitleReaction? = TitleReaction(
+            profileId = profileId,
+            mediaKey = mediaKey,
+            preview = json.decodeFromJsonElement<MediaPreview>(preview),
+            reaction = Reaction.entries.firstOrNull { it.name == reaction } ?: return null,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
+
+        companion object {
+            fun of(userId: String, reaction: TitleReaction, json: Json) = TitleReactionRow(
+                userId = userId,
+                profileId = reaction.profileId,
+                mediaKey = reaction.mediaKey,
+                preview = json.encodeToJsonElement(reaction.preview),
+                reaction = reaction.reaction.name,
+                updatedAtEpochMillis = reaction.updatedAtEpochMillis,
             )
         }
     }
@@ -634,6 +688,7 @@ class SupabaseCloudSyncGateway(
                     CloudCollection.fromWire(row.collection)?.let { CloudDeletion(it, row.profileId, row.key) }
                 },
                 providersChanged = response.providersChanged,
+                reactions = response.reactions.mapNotNull { it.toModel(json) },
             )
         }
 
@@ -646,6 +701,7 @@ class SupabaseCloudSyncGateway(
         private const val SIGNAL_EVENT = "sync"
         private const val TABLE_PROFILES = "profiles"
         private const val TABLE_LIBRARY = "library_entries"
+        private const val TABLE_REACTIONS = "title_reactions"
         private const val TABLE_PROGRESS = "watch_progress"
         private const val TABLE_USER_SETTINGS = "user_settings"
         private const val TABLE_PROFILE_PLAYBACK_PREFS = "profile_playback_preferences"

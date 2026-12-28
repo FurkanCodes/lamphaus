@@ -9,6 +9,7 @@ import com.lamphaus.core.data.repository.LibraryRepository
 import com.lamphaus.core.data.repository.applyCloudDelta
 import com.lamphaus.core.data.repository.reconcileLibrary
 import com.lamphaus.core.data.repository.reconcileProgress
+import com.lamphaus.core.data.repository.reconcileReactions
 import com.lamphaus.core.model.ArtworkOverride
 import com.lamphaus.core.model.ArtworkProviderStatus
 import com.lamphaus.core.model.Profile
@@ -193,7 +194,7 @@ class AccountSync(
         lastSucceededAt = elapsedMillis()
         CloudLog.d(
             "sync.pull ${reason.name.lowercase()} full=${changes.full} profiles=${changes.profiles.size} " +
-                "library=${changes.library.size} progress=${changes.progress.size} " +
+                "library=${changes.library.size} progress=${changes.progress.size} reactions=${changes.reactions.size} " +
                 "artwork=${changes.artworkOverrides.size}${if (changes.artworkOverridesComplete) " (all)" else ""} " +
                 "removed=${changes.deletions.size}",
         )
@@ -210,9 +211,10 @@ class AccountSync(
             profileIds.forEach { profileId ->
                 libraryRepository.reconcileLibrary(profileId, changes.library.filter { it.profileId == profileId })
                 libraryRepository.reconcileProgress(profileId, changes.progress.filter { it.profileId == profileId })
+                libraryRepository.reconcileReactions(profileId, changes.reactions.filter { it.profileId == profileId })
             }
         } else {
-            libraryRepository.applyCloudDelta(changes.library, changes.progress, changes.deletions)
+            libraryRepository.applyCloudDelta(changes.library, changes.progress, changes.deletions, changes.reactions)
         }
         applyArtworkOverrides(userId, changes)
         settings.applyPulled(userId, changes.hasSettings, changes.settings)

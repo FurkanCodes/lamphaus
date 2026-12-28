@@ -4,6 +4,8 @@ import com.lamphaus.app.ui.icons.LamphausIcons
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +45,10 @@ import com.lamphaus.app.ui.ContentMenuState
 import com.lamphaus.app.ui.ContentMenuTarget
 import com.lamphaus.app.ui.MediaArtwork
 import com.lamphaus.app.ui.menuActions
+import com.lamphaus.app.ui.icon
+import com.lamphaus.app.ui.menuLabel
 import com.lamphaus.core.model.MediaType
+import com.lamphaus.core.model.Reaction
 
 /**
  * Mobile rendering of the shared content menu model (SHR-ARC-14): a Material
@@ -63,7 +68,8 @@ internal fun MobileContentMenuSheet(
     val target = menu.target ?: return
     val context = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        // Scrolls when large text makes the actions taller than the sheet (MOB-TYP-03).
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -130,7 +136,7 @@ internal fun MobileContentMenuSheet(
                 // keep their geometry so the sheet never reflows (MOB-CMP-09).
                 ListItem(
                     headlineContent = { Text(action.menuLabel(target, inLibrary, context)) },
-                    leadingContent = { Icon(action.menuIcon(inLibrary), contentDescription = null) },
+                    leadingContent = { Icon(action.menuIcon(inLibrary, target.reaction), contentDescription = null) },
                     modifier = Modifier
                         .clickable(enabled = !menu.resolving) { onAction(action) }
                         .heightIn(min = 48.dp)
@@ -179,9 +185,10 @@ internal fun ContentMenuAction.menuLabel(
         context.getString(R.string.content_menu_remove_continue)
     ContentMenuAction.StartFromBeginning ->
         context.getString(R.string.content_menu_start_beginning)
+    is ContentMenuAction.React -> context.getString(reaction.menuLabel(target.reaction))
 }
 
-internal fun ContentMenuAction.menuIcon(inLibrary: Boolean): ImageVector = when (this) {
+internal fun ContentMenuAction.menuIcon(inLibrary: Boolean, current: Reaction?): ImageVector = when (this) {
     ContentMenuAction.ViewDetails -> LamphausIcons.InformationCircle
     ContentMenuAction.ToggleLibrary ->
         if (inLibrary) LamphausIcons.BookmarkSolid else LamphausIcons.Bookmark
@@ -189,4 +196,5 @@ internal fun ContentMenuAction.menuIcon(inLibrary: Boolean): ImageVector = when 
     ContentMenuAction.MarkUnwatched -> LamphausIcons.XMark
     ContentMenuAction.RemoveFromContinueWatching -> LamphausIcons.Trash
     ContentMenuAction.StartFromBeginning -> LamphausIcons.ArrowUturnLeft
+    is ContentMenuAction.React -> reaction.icon(selected = reaction == current)
 }

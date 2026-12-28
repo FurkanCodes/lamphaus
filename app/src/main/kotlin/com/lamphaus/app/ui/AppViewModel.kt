@@ -56,6 +56,8 @@ import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.PairingSession
 import java.util.UUID
 import java.net.URI
+import com.lamphaus.core.model.Reaction
+import com.lamphaus.app.R
 import com.lamphaus.core.model.WatchProgress
 import java.util.Calendar
 import java.security.MessageDigest
@@ -63,6 +65,9 @@ import java.security.MessageDigest
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.auth
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -219,6 +224,7 @@ class AppViewModel(
                     sourceFit = settings.sourceFit,
                     seriesRecap = settings.seriesRecap,
                     fitsTonight = settings.fitsTonight,
+                    pickedForYou = settings.pickedForYou,
                     bedtimeMinutes = settings.bedtimeMinutes ?: DEFAULT_BEDTIME_MINUTES,
                     googleTvHome = settings.googleTvHome,
                     upNextDismissed = settings.upNextDismissed,
@@ -297,6 +303,7 @@ class AppViewModel(
                         sourceFit = snapshot.sourceFit,
                         seriesRecap = snapshot.seriesRecap,
                         fitsTonight = snapshot.fitsTonight,
+                        pickedForYou = snapshot.pickedForYou,
                         bedtimeMinutes = snapshot.bedtimeMinutes,
                         googleTvHome = snapshot.googleTvHome,
                         upNextDismissed = snapshot.upNextDismissed,
@@ -371,6 +378,12 @@ class AppViewModel(
                 mutableState.update { it.copy(progress = progress) }
             }
         }
+        viewModelScope.launch {
+            state.mapActiveProfileId().filterNotNull().flatMapLatest(container.reactionRepository::reactions).collectLatest { reactions ->
+                mutableState.update { it.copy(reactions = reactions) }
+            }
+        }
+        observeForYou()
         observeMonthlyRecap()
         viewModelScope.launch {
             state.mapActiveProfileId().filterNotNull().flatMapLatest(container.preferences::searchHistory).collectLatest { history ->
@@ -1007,7 +1020,12 @@ class AppViewModel(
     }
 
     fun openContentMenu(target: ContentMenuTarget) = mutableState.update {
-        it.copy(contentMenu = ContentMenuState(target = target.withCurrentProgress(it.progress)))
+        it.copy(
+            contentMenu = ContentMenuState(
+                target = target.withCurrentProgress(it.progress)
+                    .copy(canReact = it.canReact, reaction = it.reactionTo(target.media)),
+            ),
+        )
     }
 
     fun dismissContentMenu() = mutableState.update { it.copy(contentMenu = ContentMenuState()) }
@@ -1097,7 +1115,85 @@ class AppViewModel(
                 }
             }
             ContentMenuAction.StartFromBeginning -> startFromBeginning(target)
+            is ContentMenuAction.React -> {
+                dismissContentMenu()
+                react(target.media, action.reaction)
+            }
         }
+    }
+
+    /** Sets or clears the active profile's reaction to a movie (SHR-PROD-20). */
+    fun react(media: MediaPreview, reaction: Reaction) = viewModelScope.launch {
+        val profileId = state.value.activeProfileId ?: return@launch
+        val userId = (state.value.account as? AccountState.SignedIn)?.userId
+        // Said at once; only a failed upload says more.
+        showMessage(
+            container.text(
+                when {
+                    state.value.reactionTo(media) == reaction -> R.string.reaction_cleared
+                    reaction == Reaction.LOVED -> R.string.reaction_loved_saved
+                    else -> R.string.reaction_not_for_me_saved
+                },
+            ),
+        )
+        val outcome = container.reactionRepository.toggle(profileId, userId, media, reaction)
+        if (!outcome.synced) showMessage(container.text(R.string.reaction_not_synced))
+    }
+
+    /** Whose For You it is, and whether they can have one. */
+    private data class ForYouAccess(val profileId: String?, val available: Boolean, val hasKey: Boolean)
+
+    private val forYouAccess = state.map {
+        ForYouAccess(
+            it.activeProfileId,
+            available = it.canReact && it.account is AccountState.SignedIn && container.recommendationRepository.available,
+            hasKey = it.tmdbKeyInAccount,
+        )
+    }.distinctUntilChanged()
+
+    /** The profile whose last refresh failed. */
+    private val forYouFailedProfile = MutableStateFlow<String?>(null)
+
+    private fun tasteStream(profileId: String) = combine(
+        container.reactionRepository.reactions(profileId),
+        container.libraryRepository.library(profileId),
+        container.libraryRepository.progress(profileId),
+    ) { reactions, library, progress -> tasteOf(reactions, library, progress, System.currentTimeMillis()) }
+
+    /** Re-ranks on every reaction, finish, or save, from what is already on the device (SHR-PROD-20). */
+    private fun observeForYou() = viewModelScope.launch {
+        forYouAccess.flatMapLatest { access ->
+            val profileId = access.profileId?.takeIf { access.available } ?: return@flatMapLatest flowOf(ForYouState())
+            combine(
+                tasteStream(profileId),
+                container.recommendationRepository.pool(profileId),
+                forYouFailedProfile,
+            ) { taste, pool, failedProfile ->
+                forYouState(
+                    available = true,
+                    hasKey = access.hasKey,
+                    taste = taste,
+                    candidates = pool?.candidates,
+                    failed = failedProfile == profileId,
+                    epochDay = java.time.LocalDate.now().toEpochDay(),
+                )
+            }.conflate().flowOn(Dispatchers.Default)
+        }.collect { forYou -> mutableState.update { it.copy(forYou = forYou) } }
+    }
+
+    /**
+     * Discover or Home came on screen, or the viewer pressed Retry ([force]).
+     * The repository decides whether a new pool is due; most calls ask nothing.
+     */
+    fun refreshForYou(force: Boolean = false) = viewModelScope.launch {
+        val access = forYouAccess.first()
+        val profileId = access.profileId?.takeIf { access.available && access.hasKey } ?: return@launch
+        val taste = withContext(Dispatchers.Default) { tasteStream(profileId).first() }
+        if (!taste.enough) return@launch
+        if (force) forYouFailedProfile.value = null
+        container.recommendationRepository.refresh(profileId, taste.seeds, force)
+            .onSuccess { fetched -> if (fetched) forYouFailedProfile.value = null }
+            .onFailure { forYouFailedProfile.value = profileId }
     }
 
     private fun ContentMenuTarget.withCurrentProgress(progressRows: List<WatchProgress>): ContentMenuTarget {
@@ -2186,6 +2282,10 @@ class AppViewModel(
         container.preferences.setSeriesRecap(enabled)
     }
 
+    fun setPickedForYou(enabled: Boolean) = viewModelScope.launch {
+        container.preferences.setPickedForYou(enabled)
+    }
+
     fun setFitsTonight(enabled: Boolean) = viewModelScope.launch {
         container.preferences.setFitsTonight(enabled)
     }
@@ -3126,6 +3226,8 @@ class AppViewModel(
                 .forEach { container.cloudSyncGateway.saveLibrary(userId, it) }
             container.libraryRepository.progress(profile.id).first()
                 .forEach { container.cloudSyncGateway.saveProgress(userId, it) }
+            container.libraryRepository.reactions(profile.id).first()
+                .forEach { container.cloudSyncGateway.saveReaction(userId, it) }
         }
     }
 
@@ -3205,6 +3307,7 @@ class AppViewModel(
         val sourceFit: Boolean,
         val seriesRecap: Boolean,
         val fitsTonight: Boolean,
+        val pickedForYou: Boolean,
         val bedtimeMinutes: Int,
         val googleTvHome: Boolean,
         val upNextDismissed: Set<String>,

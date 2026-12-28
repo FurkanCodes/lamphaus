@@ -3,6 +3,7 @@ package com.lamphaus.core.data.repository
 import com.lamphaus.core.model.LibraryEntry
 import com.lamphaus.core.model.Profile
 import com.lamphaus.core.model.ProviderSubscription
+import com.lamphaus.core.model.TitleReaction
 import com.lamphaus.core.model.WatchProgress
 import kotlinx.coroutines.flow.Flow
 
@@ -20,6 +21,11 @@ interface LibraryRepository {
     fun library(profileId: String): Flow<List<LibraryEntry>>
     suspend fun saveLibrary(entry: LibraryEntry)
     suspend fun removeLibrary(profileId: String, mediaKey: String)
+
+    /** The profile's reactions, newest first (SHR-PROD-20). */
+    fun reactions(profileId: String): Flow<List<TitleReaction>>
+    suspend fun saveReaction(reaction: TitleReaction)
+    suspend fun removeReaction(profileId: String, mediaKey: String)
 
     fun progress(profileId: String): Flow<List<WatchProgress>>
 
@@ -49,4 +55,5 @@ interface LibraryRepository {
 enum class CloudSyncCollection {
     LIBRARY,
     PROGRESS,
+    REACTION,
 }

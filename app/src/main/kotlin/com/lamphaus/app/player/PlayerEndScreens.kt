@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.lamphaus.app.R
+import com.lamphaus.app.ui.icon
+import com.lamphaus.app.ui.label
+import com.lamphaus.core.model.Reaction
 import com.lamphaus.app.ui.ReleaseKind
 import com.lamphaus.app.ui.episodeAirDateText
 import com.lamphaus.app.ui.releaseCountdownText
@@ -94,6 +99,8 @@ internal data class PlayerEndAction(
     val label: String,
     val icon: ImageVector,
     val onClick: () -> Unit,
+    /** On or off for a toggle; null for a plain action. */
+    val selected: Boolean? = null,
 )
 
 /**
@@ -407,6 +414,9 @@ internal fun FinishedPrompt(
     isTelevision: Boolean,
     onWatchAgain: () -> Unit,
     onClose: () -> Unit,
+    reaction: Reaction? = null,
+    /** Movies on profiles with For You; null hides the reactions (SHR-PROD-20). */
+    onReact: ((Reaction) -> Unit)? = null,
 ) {
     val episode = request.episode
     val next = request.nextEpisode
@@ -438,10 +448,16 @@ internal fun FinishedPrompt(
         question = question,
         secondsLeft = secondsLeft,
         isTelevision = isTelevision,
-        actions = listOf(
-            PlayerEndAction(stringResource(R.string.player_finished_watch_again), LamphausIcons.ArrowUturnLeft, onWatchAgain),
-            PlayerEndAction(stringResource(R.string.player_finished_close), LamphausIcons.XMark, onClose),
-        ),
+        actions = buildList {
+            add(PlayerEndAction(stringResource(R.string.player_finished_watch_again), LamphausIcons.ArrowUturnLeft, onWatchAgain))
+            add(PlayerEndAction(stringResource(R.string.player_finished_close), LamphausIcons.XMark, onClose))
+            if (onReact != null) {
+                Reaction.entries.forEach { option ->
+                    val selected = option == reaction
+                    add(PlayerEndAction(stringResource(option.label), option.icon(selected), { onReact(option) }, selected))
+                }
+            }
+        },
         onBack = onClose,
         titleLogoUrl = logo,
         artwork = if (!backdrop.isNullOrBlank()) {
@@ -605,6 +621,14 @@ private fun PlayerEndButton(
         }
         if (primary) {
             Button(onClick = action.onClick, modifier = modifier.heightIn(min = 48.dp)) { content() }
+        } else if (action.selected != null) {
+            FilterChip(
+                selected = action.selected,
+                onClick = action.onClick,
+                label = { Text(action.label) },
+                leadingIcon = { Icon(action.icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize)) },
+                modifier = modifier.heightIn(min = 48.dp),
+            )
         } else {
             OutlinedButton(onClick = action.onClick, modifier = modifier.heightIn(min = 48.dp)) { content() }
         }
@@ -620,12 +644,13 @@ private fun PlayerEndButton(
             .background(
                 when {
                     focused -> PlayerFocused
-                    primary -> PlayerPrimary.copy(alpha = 0.22f)
+                    primary || action.selected == true -> PlayerPrimary.copy(alpha = 0.22f)
                     else -> PlayerControlContainer
                 },
             )
             .border(if (focused) 3.dp else 0.dp, if (focused) PlayerPrimary else Color.Transparent, shape)
             .clickable(role = Role.Button, onClick = action.onClick)
+            .semantics { action.selected?.let { selected = it } }
             .padding(horizontal = 22.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -115,6 +115,9 @@ import com.lamphaus.core.model.MediaPreview
 import com.lamphaus.core.model.PersonCredit
 import com.lamphaus.core.model.SpoilerProtectionSettings
 import com.lamphaus.core.model.TrailerSource
+import com.lamphaus.app.ui.icon
+import com.lamphaus.app.ui.label
+import com.lamphaus.core.model.Reaction
 import com.lamphaus.core.model.WatchProgress
 import kotlin.math.roundToInt
 
@@ -157,6 +160,9 @@ internal fun MobileDetailScreen(
     newEpisodePrompt: Boolean = false,
     onEnableNewEpisodes: () -> Unit = {},
     onDismissNewEpisodes: () -> Unit = {},
+    reaction: Reaction? = null,
+    /** Movies on profiles with For You; null hides the reactions (SHR-PROD-20). */
+    onReact: ((Reaction) -> Unit)? = null,
 ) {
     if (detail == null) return
     var trailerOpen by rememberSaveable(detail.preview.stableKey) { mutableStateOf(false) }
@@ -257,6 +263,8 @@ internal fun MobileDetailScreen(
                     onTrailer = { trailerOpen = true }.takeIf {
                         trailersEnabled && detail.preview.trailerYtIds.isNotEmpty()
                     },
+                    reaction = reaction,
+                    onReact = onReact,
                 )
             }
             if (newEpisodePrompt) {
@@ -587,6 +595,8 @@ private fun DetailActions(
     onEditArtwork: () -> Unit,
     onOpenMenu: () -> Unit,
     onTrailer: (() -> Unit)?,
+    reaction: Reaction?,
+    onReact: ((Reaction) -> Unit)?,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
@@ -653,6 +663,22 @@ private fun DetailActions(
             onTrailer?.let { LabeledAction(LamphausIcons.Film, stringResource(R.string.trailer), onClick = it) }
             LabeledAction(LamphausIcons.PencilSquare, stringResource(R.string.detail_artwork), onClick = onEditArtwork)
             LabeledAction(LamphausIcons.EllipsisHorizontal, stringResource(R.string.content_menu_more), onClick = onOpenMenu)
+        }
+        onReact?.let { react ->
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            ) {
+                Reaction.entries.forEach { option ->
+                    val selected = option == reaction
+                    MobileFilterChip(
+                        selected = selected,
+                        onClick = { react(option) },
+                        label = { Text(stringResource(option.label)) },
+                        leadingIcon = { Icon(option.icon(selected), null, Modifier.size(18.dp)) },
+                    )
+                }
+            }
         }
     }
 }
